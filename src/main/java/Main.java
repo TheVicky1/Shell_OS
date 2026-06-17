@@ -1,180 +1,178 @@
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Scanner;
 import java.io.File;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.util.ArrayList;
+import java.util.List;
 
 public class Main {
+
+    private static File currentDirectory = new File(System.getProperty("user.dir"));
+
     public static void main(String[] args) throws Exception {
         Scanner scanner = new Scanner(System.in);
 
         while (true) {
             System.out.print("$ ");
-            if (!scanner.hasNextLine()) {
+
+            String input = scanner.nextLine();
+
+            if (input.equals("exit")) {
                 break;
             }
-            String input = scanner.nextLine().trim();
-            if (input.isEmpty()) {
-                continue;
-            }
 
-            // Parse the input into arguments respecting single and double quotes
-            List<String> parsedArgs = parseArguments(input);
-            if (parsedArgs.isEmpty()) {
-                continue;
-            }
+            else if (input.startsWith("cd ")) {
 
-            String command = parsedArgs.get(0);
+                String path = input.substring(3);
 
-            // Handle 'exit'
-            if (command.equals("exit")) {
-                System.exit(0);
-            } 
-            // Handle 'echo'
-            else if (command.equals("echo")) {
-                StringBuilder sb = new StringBuilder();
-                for (int i = 1; i < parsedArgs.size(); i++) {
-                    sb.append(parsedArgs.get(i));
-                    if (i < parsedArgs.size() - 1) {
-                        sb.append(" ");
-                    }
-                }
-                System.out.println(sb.toString());
-            } 
-            // Handle 'type'
-            else if (command.equals("type")) {
-                if (parsedArgs.size() < 2) {
-                    continue;
-                }
-                String targetCmd = parsedArgs.get(1);
-                if (targetCmd.equals("exit") || targetCmd.equals("echo") || targetCmd.equals("type") || targetCmd.equals("pwd") || targetCmd.equals("cd")) {
-                    System.out.println(targetCmd + " is a shell builtin");
+                File dir;
+
+                if (path.equals("~")) {
+                    dir = new File(System.getenv("HOME"));
+                } else if (path.startsWith("/")) {
+                    dir = new File(path);
                 } else {
-                    String path = getPath(targetCmd);
-                    if (path != null) {
-                        System.out.println(targetCmd + " is " + path);
-                    } else {
-                        System.out.println(targetCmd + ": not found");
-                    }
-                }
-            } 
-            // Handle 'pwd'
-            else if (command.equals("pwd")) {
-                System.out.println(System.getProperty("user.dir"));
-            }
-            // Handle 'cd'
-            else if (command.equals("cd")) {
-                String targetDir = parsedArgs.size() > 1 ? parsedArgs.get(1) : System.getenv("HOME");
-                
-                if (targetDir.equals("~")) {
-                    targetDir = System.getenv("HOME");
-                }
-
-                File dir = new File(targetDir);
-                if (!dir.isAbsolute()) {
-                    dir = new File(System.getProperty("user.dir"), targetDir);
+                    dir = new File(currentDirectory, path);
                 }
 
                 if (dir.exists() && dir.isDirectory()) {
-                    System.setProperty("user.dir", dir.getCanonicalPath());
+                    currentDirectory = dir.getCanonicalFile();
                 } else {
-                    System.out.println("cd: " + targetDir + ": No such file or directory");
+                    System.out.println("cd: " + path + ": No such file or directory");
                 }
             }
-            // Handle external programs
-            else {
-                String commandPath = getPath(command);
-                if (commandPath != null) {
-                    try {
-                        List<String> runArgs = new ArrayList<>();
-                        // FIX: Pass the original command name as Arg #0, not the absolute path
-                        runArgs.add(command); 
-                        for (int i = 1; i < parsedArgs.size(); i++) {
-                            runArgs.add(parsedArgs.get(i));
-                        }
-                        
-                        ProcessBuilder pb = new ProcessBuilder(runArgs);
-                        // Ensure ProcessBuilder uses the resolved absolute path to find the executable
-                        pb.command().set(0, commandPath);
-                        
-                        pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
-                        pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
-                        pb.redirectError(ProcessBuilder.Redirect.INHERIT);
-                        Process process = pb.start();
-                        process.waitFor();
-                    } catch (Exception e) {
-                        System.out.println(command + ": command not found");
-                    }
+
+            else if (input.equals("pwd")) {
+                System.out.println(currentDirectory.getAbsolutePath());
+            }
+
+            else if (input.startsWith("echo ")) {
+
+                String text = input.substring(5);
+
+                List<String> echoArgs = parseCommand(text);
+
+                System.out.println(String.join(" ", echoArgs));
+            }
+
+            else if (input.startsWith("type ")) {
+
+                String command = input.substring(5);
+
+                if (command.equals("echo")
+                        || command.equals("exit")
+                        || command.equals("type")
+                        || command.equals("pwd")
+                        || command.equals("cd")) {
+
+                    System.out.println(command + " is a shell builtin");
+
                 } else {
-                    System.out.println(command + ": command not found");
+
+                    String pathEnv = System.getenv("PATH");
+                    String[] paths = pathEnv.split(":");
+
+                    boolean found = false;
+
+                    for (String pathEntry : paths) {
+                        File file = new File(pathEntry, command);
+
+                        if (file.exists() && file.canExecute()) {
+                            System.out.println(command + " is " + file.getAbsolutePath());
+                            found = true;
+                            break;
+                        }
+                    }
+
+                    if (!found) {
+                        System.out.println(command + ": not found");
+                    }
+                }
+            }
+
+            else {
+
+                List<String> parts = parseCommand(input);
+
+                String command = parts.get(0);
+
+                String pathEnv = System.getenv("PATH");
+                String[] paths = pathEnv.split(":");
+
+                File executable = null;
+
+                for (String pathEntry : paths) {
+                    File file = new File(pathEntry, command);
+
+                    if (file.exists() && file.canExecute()) {
+                        executable = file;
+                        break;
+                    }
+                }
+
+                if (executable != null) {
+
+                    Process process = new ProcessBuilder(parts)
+                            .directory(currentDirectory)
+                            .start();
+
+                    BufferedReader reader =
+                            new BufferedReader(
+                                    new InputStreamReader(process.getInputStream()));
+
+                    String line;
+
+                    while ((line = reader.readLine()) != null) {
+                        System.out.println(line);
+                    }
+
+                    process.waitFor();
+
+                } else {
+                    System.out.println(input + ": command not found");
                 }
             }
         }
     }
 
-    // Custom parser to properly extract arguments with mixed quoting types
-    private static List<String> parseArguments(String input) {
-        List<String> args = new ArrayList<>();
-        StringBuilder currentArg = new StringBuilder();
+    private static List<String> parseCommand(String input) {
+
+        List<String> result = new ArrayList<>();
+
+        StringBuilder current = new StringBuilder();
+
         boolean inSingleQuotes = false;
         boolean inDoubleQuotes = false;
-        boolean hasContent = false;
 
-        for (int i = 0; i < input.length(); i++) {
-            char c = input.charAt(i);
+        for (char c : input.toCharArray()) {
 
-            if (inSingleQuotes) {
-                if (c == '\'') {
-                    inSingleQuotes = false;
-                } else {
-                    currentArg.append(c);
+            if (c == '\'' && !inDoubleQuotes) {
+                inSingleQuotes = !inSingleQuotes;
+            }
+
+            else if (c == '"' && !inSingleQuotes) {
+                inDoubleQuotes = !inDoubleQuotes;
+            }
+
+            else if (Character.isWhitespace(c)
+                    && !inSingleQuotes
+                    && !inDoubleQuotes) {
+
+                if (current.length() > 0) {
+                    result.add(current.toString());
+                    current.setLength(0);
                 }
-                hasContent = true;
-            } else if (inDoubleQuotes) {
-                if (c == '"') {
-                    inDoubleQuotes = false;
-                } else {
-                    currentArg.append(c);
-                }
-                hasContent = true;
-            } else {
-                if (c == '\'') {
-                    inSingleQuotes = true;
-                    hasContent = true;
-                } else if (c == '"') {
-                    inDoubleQuotes = true;
-                    hasContent = true;
-                } else if (c == ' ' || c == '\t') {
-                    if (hasContent) {
-                        args.add(currentArg.toString());
-                        currentArg.setLength(0);
-                        hasContent = false;
-                    }
-                } else {
-                    currentArg.append(c);
-                    hasContent = true;
-                }
+            }
+
+            else {
+                current.append(c);
             }
         }
 
-        if (hasContent) {
-            args.add(currentArg.toString());
+        if (current.length() > 0) {
+            result.add(current.toString());
         }
 
-        return args;
-    }
-
-    // Helper method to look up commands in the system PATH env variable
-    private static String getPath(String command) {
-        String pathEnv = System.getenv("PATH");
-        if (pathEnv == null) return null;
-
-        String[] paths = pathEnv.split(File.pathSeparator);
-        for (String path : paths) {
-            File file = new File(path, command);
-            if (file.exists() && file.isFile() && file.canExecute()) {
-                return file.getAbsolutePath();
-            }
-        }
-        return null;
+        return result;
     }
 }
