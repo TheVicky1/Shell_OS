@@ -4,7 +4,6 @@ import java.util.Scanner;
 import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.file.Files;
@@ -24,7 +23,7 @@ public class Main {
             if (input.isEmpty()) continue;
 
             if (hasUnquotedPipe(input)) {
-                handlePipeline(input);
+                handleMultiPipeline(input);
                 continue;
             }
             
@@ -50,123 +49,97 @@ public class Main {
         return false;
     }
 
-    private static void handlePipeline(String input) throws Exception {
-        int pipeIdx = -1;
+    private static void handleMultiPipeline(String input) throws Exception {
+        List<String> rawCommands = splitByUnquotedPipe(input);
+        String currentInputData = ""; // Holds the output of the previous stage to feed into the next stage
+
+        for (int i = 0; i < rawCommands.size(); i++) {
+            String rawCmd = rawCommands.get(i).trim();
+            List<String> parsedArgs = parseInput(rawCmd);
+            if (parsedArgs.isEmpty()) continue;
+
+            String cmd = parsedArgs.get(0);
+            boolean isLast = (i == rawCommands.size() - 1);
+
+            if (isBuiltin(cmd)) {
+                // Execute builtin with current input data context, capturing its stdout
+                currentInputData = executeBuiltinToBuffer(parsedArgs, currentInputData);
+                
+                // If it's the final command in the pipeline, write the result to the console
+                if (isLast) {
+                    System.out.print(currentInputData);
+                }
+            } else {
+                String path = getPath(cmd);
+                if (path == null) {
+                    System.err.println(cmd + ": command not found");
+                    return;
+                }
+
+                ProcessBuilder pb = new ProcessBuilder(parsedArgs);
+                pb.directory(new File(System.getProperty("user.dir")));
+                
+                // Set up inputs
+                if (i == 0) {
+                    pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
+                } else {
+                    pb.redirectInput(ProcessBuilder.Redirect.PIPE);
+                }
+
+                // Set up outputs
+                if (isLast) {
+                    pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                } else {
+                    pb.redirectOutput(ProcessBuilder.Redirect.PIPE);
+                }
+                pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+
+                Process process = pb.start();
+
+                // If we aren't the first stage, feed the captured string history into this new process's stdin
+                if (i > 0) {
+                    try (OutputStream os = process.getOutputStream()) {
+                        os.write(currentInputData.getBytes());
+                        os.flush();
+                    }
+                }
+
+                // If we aren't the last stage, capture this process's output to pipe into the next command loop
+                if (!isLast) {
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    try (InputStream is = process.getInputStream()) {
+                        byte[] buffer = new byte[4096];
+                        int bytesRead;
+                        while ((bytesRead = is.read(buffer)) != -1) {
+                            baos.write(buffer, 0, bytesRead);
+                        }
+                    }
+                    currentInputData = baos.toString();
+                }
+
+                process.waitFor();
+            }
+        }
+    }
+
+    private static List<String> splitByUnquotedPipe(String input) {
+        List<String> parts = new ArrayList<>();
         boolean inSingleQuotes = false;
         boolean inDoubleQuotes = false;
+        int start = 0;
+
         for (int i = 0; i < input.length(); i++) {
             char c = input.charAt(i);
             if (c == '\'' && !inDoubleQuotes) inSingleQuotes = !inSingleQuotes;
             else if (c == '"' && !inSingleQuotes) inDoubleQuotes = !inDoubleQuotes;
             else if (c == '\\' && !inSingleQuotes && !inDoubleQuotes) i++;
             else if (c == '|' && !inSingleQuotes && !inDoubleQuotes) {
-                pipeIdx = i;
-                break;
+                parts.add(input.substring(start, i));
+                start = i + 1;
             }
         }
-
-        String leftRaw = input.substring(0, pipeIdx).trim();
-        String rightRaw = input.substring(pipeIdx + 1).trim();
-
-        List<String> leftArgs = parseInput(leftRaw);
-        List<String> rightArgs = parseInput(rightRaw);
-
-        if (leftArgs.isEmpty() || rightArgs.isEmpty()) return;
-
-        String leftCmd = leftArgs.get(0);
-        String rightCmd = rightArgs.get(0);
-
-        boolean leftBuiltin = isBuiltin(leftCmd);
-        boolean rightBuiltin = isBuiltin(rightCmd);
-
-        String leftPath = leftBuiltin ? "" : getPath(leftCmd);
-        String rightPath = rightBuiltin ? "" : getPath(rightCmd);
-
-        if (!leftBuiltin && leftPath == null) {
-            System.err.println(leftCmd + ": command not found");
-            return;
-        }
-        if (!rightBuiltin && rightPath == null) {
-            System.err.println(rightCmd + ": command not found");
-            return;
-        }
-
-        // Case 1: Both are external programs (Standard OS process pipe)
-        if (!leftBuiltin && !rightBuiltin) {
-            ProcessBuilder pbLeft = new ProcessBuilder(leftArgs);
-            pbLeft.directory(new File(System.getProperty("user.dir")));
-            pbLeft.redirectInput(ProcessBuilder.Redirect.INHERIT);
-            pbLeft.redirectOutput(ProcessBuilder.Redirect.PIPE);
-            pbLeft.redirectError(ProcessBuilder.Redirect.INHERIT);
-
-            ProcessBuilder pbRight = new ProcessBuilder(rightArgs);
-            pbRight.directory(new File(System.getProperty("user.dir")));
-            pbRight.redirectInput(ProcessBuilder.Redirect.PIPE);
-            pbRight.redirectOutput(ProcessBuilder.Redirect.INHERIT);
-            pbRight.redirectError(ProcessBuilder.Redirect.INHERIT);
-
-            Process pLeft = pbLeft.start();
-            Process pRight = pbRight.start();
-
-            try (InputStream leftOut = pLeft.getInputStream();
-                 OutputStream rightIn = pRight.getOutputStream()) {
-                byte[] buffer = new byte[4096];
-                int bytesRead;
-                while ((bytesRead = leftOut.read(buffer)) != -1) {
-                    rightIn.write(buffer, 0, bytesRead);
-                    rightIn.flush();
-                }
-            } catch (Exception e) {}
-
-            pLeft.waitFor();
-            pRight.waitFor();
-        } 
-        // Case 2: Left side is built-in (e.g., echo apple | wc)
-        else if (leftBuiltin && !rightBuiltin) {
-            String leftOutput = executeBuiltinToBuffer(leftArgs, "");
-            
-            ProcessBuilder pbRight = new ProcessBuilder(rightArgs);
-            pbRight.directory(new File(System.getProperty("user.dir")));
-            pbRight.redirectInput(ProcessBuilder.Redirect.PIPE);
-            pbRight.redirectOutput(ProcessBuilder.Redirect.INHERIT);
-            pbRight.redirectError(ProcessBuilder.Redirect.INHERIT);
-
-            Process pRight = pbRight.start();
-            try (OutputStream rightIn = pRight.getOutputStream()) {
-                rightIn.write(leftOutput.getBytes());
-                rightIn.flush();
-            }
-            pRight.waitFor();
-        } 
-        // Case 3: Right side is built-in (e.g., ls | type exit)
-        else if (!leftBuiltin && rightBuiltin) {
-            ProcessBuilder pbLeft = new ProcessBuilder(leftArgs);
-            pbLeft.directory(new File(System.getProperty("user.dir")));
-            pbLeft.redirectInput(ProcessBuilder.Redirect.INHERIT);
-            pbLeft.redirectOutput(ProcessBuilder.Redirect.PIPE);
-            pbLeft.redirectError(ProcessBuilder.Redirect.INHERIT);
-
-            Process pLeft = pbLeft.start();
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            try (InputStream leftOut = pLeft.getInputStream()) {
-                byte[] buffer = new byte[4096];
-                int bytesRead;
-                while ((bytesRead = leftOut.read(buffer)) != -1) {
-                    baos.write(buffer, 0, bytesRead);
-                }
-            }
-            pLeft.waitFor();
-            
-            String leftOutput = baos.toString();
-            String finalResult = executeBuiltinToBuffer(rightArgs, leftOutput);
-            System.out.print(finalResult);
-        } 
-        // Case 4: Both side are built-ins (e.g., echo hello | type echo)
-        else {
-            String leftOutput = executeBuiltinToBuffer(leftArgs, "");
-            String finalResult = executeBuiltinToBuffer(rightArgs, leftOutput);
-            System.out.print(finalResult);
-        }
+        parts.add(input.substring(start));
+        return parts;
     }
 
     private static boolean isBuiltin(String cmd) {
