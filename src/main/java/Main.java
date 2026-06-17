@@ -1,5 +1,7 @@
 import java.util.Scanner;
 import java.io.File;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 
 public class Main {
     public static void main(String[] args) throws Exception {
@@ -44,7 +46,39 @@ public class Main {
                     }
                 }
             } else {
-                System.out.println(input + ": command not found");
+                String[] parts = input.split(" ");
+                String command = parts[0];
+
+                String pathEnv = System.getenv("PATH");
+                String[] paths = pathEnv.split(":");
+
+                File executable = null;
+
+                for (String path : paths) {
+                    File file = new File(path, command);
+
+                    if (file.exists() && file.canExecute()) {
+                        executable = file;
+                        break;
+                    }
+                }
+
+                if (executable != null) {
+                    Process process = new ProcessBuilder(parts).start();
+
+                    BufferedReader reader =
+                            new BufferedReader(
+                                    new InputStreamReader(process.getInputStream()));
+
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        System.out.println(line);
+                    }
+
+                    process.waitFor();
+                } else {
+                    System.out.println(input + ": command not found");
+                }
             }
         }
     }
