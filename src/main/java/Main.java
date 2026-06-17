@@ -12,13 +12,12 @@ import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 
 public class Main {
-    // Class to track background tasks
     private static class Job {
         int jobId;
         long pid;
         String commandString;
         Process process;
-        String status; // "Running" or "Done"
+        String status; 
 
         Job(int jobId, long pid, String commandString, Process process) {
             this.jobId = jobId;
@@ -36,7 +35,7 @@ public class Main {
         Scanner scanner = new Scanner(System.in);
         
         while (true) {
-            cleanUpFinishedJobs(); // Reap completed tasks quietly at the prompt loop
+            cleanUpFinishedJobs(); 
             System.out.print("$ ");
             if (!scanner.hasNextLine()) break;
             String input = scanner.nextLine();
@@ -201,16 +200,16 @@ public class Main {
         } else if (cmd.equals("exit")) {
             System.exit(0);
         } else if (cmd.equals("jobs")) {
-            // Display active or recently finished background jobs
             List<Job> retaining = new ArrayList<>();
             for (Job job : activeJobs) {
-                ps.printf("[%d] %d %s %s\n", job.jobId, job.pid, job.status, job.commandString);
+                // Formatting matches the required spec: e.g. [1]+ Running sleep 10 &
+                ps.printf("[%d]+ %s\t%s &\n", job.jobId, job.status, job.commandString);
                 if (job.status.equals("Running")) {
                     retaining.add(job);
                 }
             }
             activeJobs.clear();
-            activeJobs.addAll(retaining); // Clear out "Done" markers after they are displayed once
+            activeJobs.addAll(retaining);
         } else if (cmd.equals("type")) {
             if (args.size() >= 2) {
                 String target = args.get(1);
@@ -242,7 +241,6 @@ public class Main {
     }
 
     private static void executeSingleCommand(String input) throws Exception {
-        // Detect background command modifier '&' outside of quotes
         boolean isBackground = false;
         String commandStringToRun = input.trim();
         if (commandStringToRun.endsWith("&") && !isEndingAmperSandQuoted(commandStringToRun)) {
@@ -339,7 +337,6 @@ public class Main {
                     if (isBackground) {
                         long pid = process.pid();
                         int jobId = nextJobId++;
-                        System.out.printf("[%d] %d\n", jobId, pid);
                         activeJobs.add(new Job(jobId, pid, commandStringToRun, process));
                     } else {
                         process.waitFor();
