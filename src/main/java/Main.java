@@ -49,95 +49,64 @@ public class Main {
         return false;
     }
 
-    private static void handlePipeline(String input) throws Exception {
+    private static void handleMultiPipeline(String input) throws Exception {
+        List<String> rawCommands = splitByUnquotedPipe(input);
+        List<ProcessBuilder> builders = new ArrayList<>();
+        
+        // Track built-ins if they appear in our pipeline sequence
+        String builtinBuffer = "";
+        
+        for (int i = 0; i < rawCommands.size(); i++) {
+            String rawCmd = rawCommands.get(i).trim();
+            List<String> parsedArgs = parseInput(rawCmd);
+            if (parsedArgs.isEmpty()) continue;
 
-    List<String> commands = new ArrayList<>();
+            String cmd = parsedArgs.get(0);
 
-    StringBuilder current = new StringBuilder();
-
-    boolean inSingleQuotes = false;
-    boolean inDoubleQuotes = false;
-
-    for (int i = 0; i < input.length(); i++) {
-        char c = input.charAt(i);
-
-        if (c == '\'' && !inDoubleQuotes) {
-            inSingleQuotes = !inSingleQuotes;
-        } else if (c == '"' && !inSingleQuotes) {
-            inDoubleQuotes = !inDoubleQuotes;
-        } else if (c == '\\' && !inSingleQuotes && !inDoubleQuotes) {
-            current.append(c);
-            if (i + 1 < input.length()) {
-                current.append(input.charAt(++i));
-            }
-        } else if (c == '|' && !inSingleQuotes && !inDoubleQuotes) {
-            commands.add(current.toString().trim());
-            current.setLength(0);
-        } else {
-            current.append(c);
-        }
-    }
-
-    commands.add(current.toString().trim());
-
-    String inputData = "";
-
-    for (int idx = 0; idx < commands.size(); idx++) {
-
-        List<String> args = parseInput(commands.get(idx));
-
-        if (args.isEmpty()) {
-            return;
-        }
-
-        String cmd = args.get(0);
-
-        if (isBuiltin(cmd)) {
-
-            inputData = executeBuiltinToBuffer(args, inputData);
-
-        } else {
-
-            String path = getPath(cmd);
-
-            if (path == null) {
-                System.err.println(cmd + ": command not found");
-                return;
-            }
-
-            ProcessBuilder pb = new ProcessBuilder(args);
-            pb.directory(new File(System.getProperty("user.dir")));
-            pb.redirectError(ProcessBuilder.Redirect.INHERIT);
-
-            Process process = pb.start();
-
-            if (!inputData.isEmpty()) {
-                try (OutputStream os = process.getOutputStream()) {
-                    os.write(inputData.getBytes());
+            if (isBuiltin(cmd)) {
+                // Route built-ins through our internal stream context
+                builtinBuffer = executeBuiltinToBuffer(parsedArgs, builtinBuffer);
+                
+                if (i == rawCommands.size() - 1) {
+                    System.out.print(builtinBuffer);
+                    return;
                 }
             } else {
-                process.getOutputStream().close();
-            }
-
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-
-            try (InputStream is = process.getInputStream()) {
-
-                byte[] buffer = new byte[4096];
-                int n;
-
-                while ((n = is.read(buffer)) != -1) {
-                    baos.write(buffer, 0, n);
+                String path = getPath(cmd);
+                if (path == null) {
+                    System.err.println(cmd + ": command not found");
+                    return;
                 }
+
+                ProcessBuilder pb = new ProcessBuilder(parsedArgs);
+                pb.directory(new File(System.getProperty("user.dir")));
+                builders.add(pb);
             }
-
-            process.waitFor();
-
-            inputData = baos.toString();
         }
-    }
 
-    System.out.print(inputData);
+        if (builders.isEmpty()) return;
+
+        // Configure standard I/O inherit behaviors for the boundaries of the pipeline
+        builders.get(0).redirectInput(ProcessBuilder.Redirect.INHERIT);
+        builders.get(builders.size() - 1).redirectOutput(ProcessBuilder.Redirect.INHERIT);
+        for (ProcessBuilder pb : builders) {
+            pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+        }
+
+        // Start all external processes completely in parallel
+        List<Process> processes = ProcessBuilder.startPipeline(builders);
+
+        // Feed any leading built-in output context directly into the pipeline entry process
+        if (!builtinBuffer.isEmpty()) {
+            try (OutputStream os = processes.get(0).getOutputStream()) {
+                os.write(builtinBuffer.getBytes());
+                os.flush();
+            } catch (Exception e) {}
+        }
+
+        // Wait for the final trailing process execution block to complete cleanly
+        processes.get(processes.size() - 1).waitFor();
+    }
 
     private static List<String> splitByUnquotedPipe(String input) {
         List<String> parts = new ArrayList<>();
