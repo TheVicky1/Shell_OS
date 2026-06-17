@@ -135,7 +135,8 @@ public class Main {
         }
     }
 
-    private static List<String> parseCommand(String input) {
+    private static List<String> parseCommand(String input) 
+    {
 
         List<String> result = new ArrayList<>();
 
@@ -143,36 +144,50 @@ public class Main {
 
         boolean inSingleQuotes = false;
         boolean inDoubleQuotes = false;
+        boolean escaped = false;
 
         for (char c : input.toCharArray()) {
 
-            if (c == '\'' && !inDoubleQuotes) {
-                inSingleQuotes = !inSingleQuotes;
-            }
-
-            else if (c == '"' && !inSingleQuotes) {
-                inDoubleQuotes = !inDoubleQuotes;
-            }
-
-            else if (Character.isWhitespace(c)
-                    && !inSingleQuotes
-                    && !inDoubleQuotes) {
-
-                if (current.length() > 0) {
-                    result.add(current.toString());
-                    current.setLength(0);
-                }
-            }
-
-            else {
+            if (escaped) 
+            {
                 current.append(c);
+                escaped = false;
+                continue;
             }
+
+         if (!inSingleQuotes && c == '\\') 
+         {
+            escaped = true;
+            continue;
+         }
+
+        if (c == '\'' && !inDoubleQuotes) {
+            inSingleQuotes = !inSingleQuotes;
+            continue;
         }
 
-        if (current.length() > 0) {
-            result.add(current.toString());
+        if (c == '"' && !inSingleQuotes) {
+            inDoubleQuotes = !inDoubleQuotes;
+            continue;
         }
 
-        return result;
+        if (Character.isWhitespace(c)
+                && !inSingleQuotes
+                && !inDoubleQuotes) {
+
+            if (current.length() > 0) {
+                result.add(current.toString());
+                current.setLength(0);
+            }
+        } else {
+            current.append(c);
+        }
+    }
+
+    if (current.length() > 0) {
+        result.add(current.toString());
+    }
+
+    return result;
     }
 }
