@@ -200,41 +200,44 @@ public class Main {
         } else if (cmd.equals("exit")) {
             System.exit(0);
         } else if (cmd.equals("jobs")) {
-            // Re-evaluate if jobs are still running right before printing them
+            // Update jobs real statuses before checking history metrics
             cleanUpFinishedJobs();
 
-            List<Job> runningJobs = new ArrayList<>();
+            // Calculate active remaining list to derive dynamic (+, -) assignments later
+            List<Job> futureRunningJobs = new ArrayList<>();
             for (Job job : activeJobs) {
                 if (job.status.equals("Running")) {
-                    runningJobs.add(job);
+                    futureRunningJobs.add(job);
                 }
             }
 
-            int runningCount = runningJobs.size();
             List<Job> retaining = new ArrayList<>();
+            int deadJobsPrinted = 0;
 
             for (Job job : activeJobs) {
                 char marker = ' ';
+                
                 if (job.status.equals("Running")) {
-                    int runningIdx = runningJobs.indexOf(job);
-                    if (runningIdx == runningCount - 1) {
+                    int runningIdx = futureRunningJobs.indexOf(job);
+                    if (runningIdx == futureRunningJobs.size() - 1) {
                         marker = '+';
-                    } else if (runningIdx == runningCount - 2) {
+                    } else if (runningIdx == futureRunningJobs.size() - 2) {
                         marker = '-';
                     }
                 } else {
-                    // For completed jobs, the most recent dead one traditionally gets '+' marker context
-                    marker = '+'; 
+                    // Completed jobs use standard fallback structure if it's the latest dead job context handled
+                    if (deadJobsPrinted == 0) {
+                        marker = '+';
+                    }
+                    deadJobsPrinted++;
                 }
 
-                // Format constraint handling: Do not print trailing & if the job status is Done
                 if (job.status.equals("Done")) {
                     ps.printf("[%d]%c Done\t\t%s\n", job.jobId, marker, job.commandString);
                 } else {
                     ps.printf("[%d]%c %s\t%s &\n", job.jobId, marker, job.status, job.commandString);
                 }
                 
-                // Keep only still running jobs in table for subsequent 'jobs' execution calls
                 if (job.status.equals("Running")) {
                     retaining.add(job);
                 }
