@@ -2,6 +2,8 @@ import java.util.Scanner;
 import java.io.File;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.util.ArrayList;
+import java.util.List;
 
 public class Main {
 
@@ -43,7 +45,13 @@ public class Main {
 
             } else if (input.startsWith("echo ")) {
 
-                System.out.println(input.substring(5));
+                String text = input.substring(5);
+
+                if (text.startsWith("'") && text.endsWith("'")) {
+                    text = text.substring(1, text.length() - 1);
+                }
+
+                System.out.println(text);
 
             } else if (input.startsWith("type ")) {
 
@@ -81,8 +89,9 @@ public class Main {
 
             } else {
 
-                String[] parts = input.split(" ");
-                String command = parts[0];
+                List<String> parts = parseCommand(input);
+
+                String command = parts.get(0);
 
                 String pathEnv = System.getenv("PATH");
                 String[] paths = pathEnv.split(":");
@@ -120,5 +129,34 @@ public class Main {
                 }
             }
         }
+    }
+
+    private static List<String> parseCommand(String input) {
+        List<String> result = new ArrayList<>();
+
+        StringBuilder current = new StringBuilder();
+        boolean inQuotes = false;
+
+        for (char c : input.toCharArray()) {
+
+            if (c == '\'') {
+                inQuotes = !inQuotes;
+            } else if (c == ' ' && !inQuotes) {
+
+                if (current.length() > 0) {
+                    result.add(current.toString());
+                    current.setLength(0);
+                }
+
+            } else {
+                current.append(c);
+            }
+        }
+
+        if (current.length() > 0) {
+            result.add(current.toString());
+        }
+
+        return result;
     }
 }
