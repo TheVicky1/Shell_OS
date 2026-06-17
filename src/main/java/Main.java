@@ -51,7 +51,7 @@ public class Main {
 
     private static void handleMultiPipeline(String input) throws Exception {
         List<String> rawCommands = splitByUnquotedPipe(input);
-        String currentInputData = ""; // Holds the output of the previous stage to feed into the next stage
+        String currentInputData = ""; 
 
         for (int i = 0; i < rawCommands.size(); i++) {
             String rawCmd = rawCommands.get(i).trim();
@@ -62,10 +62,7 @@ public class Main {
             boolean isLast = (i == rawCommands.size() - 1);
 
             if (isBuiltin(cmd)) {
-                // Execute builtin with current input data context, capturing its stdout
                 currentInputData = executeBuiltinToBuffer(parsedArgs, currentInputData);
-                
-                // If it's the final command in the pipeline, write the result to the console
                 if (isLast) {
                     System.out.print(currentInputData);
                 }
@@ -79,14 +76,12 @@ public class Main {
                 ProcessBuilder pb = new ProcessBuilder(parsedArgs);
                 pb.directory(new File(System.getProperty("user.dir")));
                 
-                // Set up inputs
                 if (i == 0) {
                     pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
                 } else {
                     pb.redirectInput(ProcessBuilder.Redirect.PIPE);
                 }
 
-                // Set up outputs
                 if (isLast) {
                     pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                 } else {
@@ -96,28 +91,40 @@ public class Main {
 
                 Process process = pb.start();
 
-                // If we aren't the first stage, feed the captured string history into this new process's stdin
-                if (i > 0) {
-                    try (OutputStream os = process.getOutputStream()) {
-                        os.write(currentInputData.getBytes());
-                        os.flush();
+                // FIX: Use separate threads to pass input and capture output simultaneously to prevent OS buffer deadlocks
+                final String finalInputData = currentInputData;
+                final int index = i;
+                Thread inputThread = new Thread(() -> {
+                    if (index > 0) {
+                        try (OutputStream os = process.getOutputStream()) {
+                            os.write(finalInputData.getBytes());
+                            os.flush();
+                        } catch (Exception e) {}
                     }
-                }
+                });
+                inputThread.start();
 
-                // If we aren't the last stage, capture this process's output to pipe into the next command loop
-                if (!isLast) {
-                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                    try (InputStream is = process.getInputStream()) {
-                        byte[] buffer = new byte[4096];
-                        int bytesRead;
-                        while ((bytesRead = is.read(buffer)) != -1) {
-                            baos.write(buffer, 0, bytesRead);
-                        }
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                Thread outputThread = new Thread(() -> {
+                    if (!isLast) {
+                        try (InputStream is = process.getInputStream()) {
+                            byte[] buffer = new byte[4096];
+                            int bytesRead;
+                            while ((bytesRead = is.read(buffer)) != -1) {
+                                baos.write(buffer, 0, bytesRead);
+                            }
+                        } catch (Exception e) {}
                     }
-                    currentInputData = baos.toString();
-                }
+                });
+                outputThread.start();
 
                 process.waitFor();
+                inputThread.join();
+                outputThread.join();
+
+                if (!isLast) {
+                    currentInputData = baos.toString();
+                }
             }
         }
     }
