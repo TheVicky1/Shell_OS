@@ -62,42 +62,60 @@ public class Main {
             boolean isLast = (i == rawCommands.size() - 1);
 
             if (isBuiltin(cmd)) {
-                // Built-ins execute instantly, processing current input and generating output
                 currentInputData = executeBuiltinToBuffer(parsedArgs, currentInputData);
                 if (isLast) {
                     System.out.print(currentInputData);
                 }
             } else {
-                String path = getPath(cmd);
-                if (path == null) {
-                    System.err.println(cmd + ": command not found");
-                    return;
-                }
-
-                ProcessBuilder pb = new ProcessBuilder(parsedArgs);
-                pb.directory(new File(System.getProperty("user.dir")));
+                // If the command is external, collect it along with any consecutive external commands
+                List<ProcessBuilder> builders = new ArrayList<>();
+                int j = i;
                 
-                if (i == 0) {
-                    pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
-                } else {
-                    pb.redirectInput(ProcessBuilder.Redirect.PIPE);
+                while (j < rawCommands.size()) {
+                    String extRaw = rawCommands.get(j).trim();
+                    List<String> extArgs = parseInput(extRaw);
+                    if (extArgs.isEmpty()) break;
+                    
+                    if (isBuiltin(extArgs.get(0))) {
+                        break; // Stop collecting if we encounter a built-in mid-stream
+                    }
+                    
+                    String path = getPath(extArgs.get(0));
+                    if (path == null) {
+                        System.err.println(extArgs.get(0) + ": command not found");
+                        return;
+                    }
+                    
+                    ProcessBuilder pb = new ProcessBuilder(extArgs);
+                    pb.directory(new File(System.getProperty("user.dir")));
+                    pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                    builders.add(pb);
+                    j++;
                 }
 
-                if (isLast) {
-                    pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                // Configure standard boundaries for this sub-pipeline chain
+                if (i == 0 && currentInputData.isEmpty()) {
+                    builders.get(0).redirectInput(ProcessBuilder.Redirect.INHERIT);
                 } else {
-                    pb.redirectOutput(ProcessBuilder.Redirect.PIPE);
+                    builders.get(0).redirectInput(ProcessBuilder.Redirect.PIPE);
                 }
-                pb.redirectError(ProcessBuilder.Redirect.INHERIT);
 
-                Process process = pb.start();
+                boolean chainEndsPipeline = (j == rawCommands.size());
+                if (chainEndsPipeline) {
+                    builders.get(builders.size() - 1).redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                } else {
+                    builders.get(builders.size() - 1).redirectOutput(ProcessBuilder.Redirect.PIPE);
+                }
 
-                // Write the tracked data buffer from the previous pipeline step into the new process stdin
+                // Launch the collected process chain natively in parallel
+                List<Process> processes = ProcessBuilder.startPipeline(builders);
+
+                // Write previous buffer data into the entrance of the chain asynchronously
                 final String finalInputData = currentInputData;
-                final int index = i;
+                Process firstProcess = processes.get(0);
                 Thread inputThread = new Thread(() -> {
-                    if (index > 0 || !finalInputData.isEmpty()) {
-                        try (OutputStream os = process.getOutputStream()) {
+                    if (!finalInputData.isEmpty()) {
+                        try (OutputStream os = firstProcess.getOutputStream()) {
                             os.write(finalInputData.getBytes());
                             os.flush();
                         } catch (Exception e) {}
@@ -105,11 +123,12 @@ public class Main {
                 });
                 inputThread.start();
 
-                // Read out the current process output so it can be passed along to the next loop step
+                // Intercept the final execution block exit stream if another command follows
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                Process lastProcess = processes.get(processes.size() - 1);
                 Thread outputThread = new Thread(() -> {
-                    if (!isLast) {
-                        try (InputStream is = process.getInputStream()) {
+                    if (!chainEndsPipeline) {
+                        try (InputStream is = lastProcess.getInputStream()) {
                             byte[] buffer = new byte[4096];
                             int bytesRead;
                             while ((bytesRead = is.read(buffer)) != -1) {
@@ -120,13 +139,17 @@ public class Main {
                 });
                 outputThread.start();
 
-                process.waitFor();
+                // Wait for execution completion blocks safely
+                lastProcess.waitFor();
                 inputThread.join();
                 outputThread.join();
 
-                if (!isLast) {
+                if (!chainEndsPipeline) {
                     currentInputData = baos.toString();
                 }
+
+                // Fast-forward the parent loop counter to the end of our current process chain
+                i = j - 1;
             }
         }
     }
