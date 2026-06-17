@@ -19,7 +19,9 @@ public class Main {
 
             if (input.equals("exit")) {
                 break;
-            } else if (input.startsWith("cd ")) {
+            }
+
+            else if (input.startsWith("cd ")) {
 
                 String path = input.substring(3);
 
@@ -38,22 +40,22 @@ public class Main {
                 } else {
                     System.out.println("cd: " + path + ": No such file or directory");
                 }
+            }
 
-            } else if (input.equals("pwd")) {
-
+            else if (input.equals("pwd")) {
                 System.out.println(currentDirectory.getAbsolutePath());
+            }
 
-            } else if (input.startsWith("echo ")) {
+            else if (input.startsWith("echo ")) {
 
                 String text = input.substring(5);
 
-                if (text.startsWith("'") && text.endsWith("'")) {
-                    text = text.substring(1, text.length() - 1);
-                }
+                List<String> args = parseCommand(text);
 
-                System.out.println(text);
+                System.out.println(String.join(" ", args));
+            }
 
-            } else if (input.startsWith("type ")) {
+            else if (input.startsWith("type ")) {
 
                 String command = input.substring(5);
 
@@ -86,8 +88,9 @@ public class Main {
                         System.out.println(command + ": not found");
                     }
                 }
+            }
 
-            } else {
+            else {
 
                 List<String> parts = parseCommand(input);
 
@@ -113,8 +116,9 @@ public class Main {
                             .directory(currentDirectory)
                             .start();
 
-                    BufferedReader reader = new BufferedReader(
-                            new InputStreamReader(process.getInputStream()));
+                    BufferedReader reader =
+                            new BufferedReader(
+                                    new InputStreamReader(process.getInputStream()));
 
                     String line;
 
@@ -132,6 +136,7 @@ public class Main {
     }
 
     private static List<String> parseCommand(String input) {
+
         List<String> result = new ArrayList<>();
 
         StringBuilder current = new StringBuilder();
@@ -141,14 +146,17 @@ public class Main {
 
             if (c == '\'') {
                 inQuotes = !inQuotes;
-            } else if (c == ' ' && !inQuotes) {
+            }
+
+            else if (Character.isWhitespace(c) && !inQuotes) {
 
                 if (current.length() > 0) {
                     result.add(current.toString());
                     current.setLength(0);
                 }
+            }
 
-            } else {
+            else {
                 current.append(c);
             }
         }
