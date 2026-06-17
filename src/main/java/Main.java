@@ -4,6 +4,9 @@ import java.util.Scanner;
 import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -15,17 +18,16 @@ public class Main {
         
         while (true) {
             System.out.print("$ ");
+            if (!scanner.hasNextLine()) break;
             String input = scanner.nextLine();
             
             if (input.isEmpty()) continue;
 
-            // Check if there's a pipeline operator '|' outside of quotes
             if (hasUnquotedPipe(input)) {
                 handlePipeline(input);
                 continue;
             }
             
-            // Standard execution logic for single commands
             executeSingleCommand(input);
         }
     }
@@ -40,7 +42,7 @@ public class Main {
             } else if (c == '"' && !inSingleQuotes) {
                 inDoubleQuotes = !inDoubleQuotes;
             } else if (c == '\\' && !inSingleQuotes && !inDoubleQuotes) {
-                i++; // Skip next escaped character
+                i++; 
             } else if (c == '|' && !inSingleQuotes && !inDoubleQuotes) {
                 return true;
             }
@@ -49,7 +51,6 @@ public class Main {
     }
 
     private static void handlePipeline(String input) throws Exception {
-        // Split the raw string into left and right sides by the unquoted '|'
         int pipeIdx = -1;
         boolean inSingleQuotes = false;
         boolean inDoubleQuotes = false;
@@ -75,49 +76,146 @@ public class Main {
         String leftCmd = leftArgs.get(0);
         String rightCmd = rightArgs.get(0);
 
-        String leftPath = getPath(leftCmd);
-        String rightPath = getPath(rightCmd);
+        boolean leftBuiltin = isBuiltin(leftCmd);
+        boolean rightBuiltin = isBuiltin(rightCmd);
 
-        if (leftPath == null) {
+        String leftPath = leftBuiltin ? "" : getPath(leftCmd);
+        String rightPath = rightBuiltin ? "" : getPath(rightCmd);
+
+        if (!leftBuiltin && leftPath == null) {
             System.err.println(leftCmd + ": command not found");
             return;
         }
-        if (rightPath == null) {
+        if (!rightBuiltin && rightPath == null) {
             System.err.println(rightCmd + ": command not found");
             return;
         }
 
-        // Initialize both processes
-        ProcessBuilder pbLeft = new ProcessBuilder(leftArgs);
-        pbLeft.directory(new File(System.getProperty("user.dir")));
-        pbLeft.redirectInput(ProcessBuilder.Redirect.INHERIT);
-        pbLeft.redirectOutput(ProcessBuilder.Redirect.PIPE); // Pipe stdout out
-        pbLeft.redirectError(ProcessBuilder.Redirect.INHERIT);
+        // Case 1: Both are external programs (Standard OS process pipe)
+        if (!leftBuiltin && !rightBuiltin) {
+            ProcessBuilder pbLeft = new ProcessBuilder(leftArgs);
+            pbLeft.directory(new File(System.getProperty("user.dir")));
+            pbLeft.redirectInput(ProcessBuilder.Redirect.INHERIT);
+            pbLeft.redirectOutput(ProcessBuilder.Redirect.PIPE);
+            pbLeft.redirectError(ProcessBuilder.Redirect.INHERIT);
 
-        ProcessBuilder pbRight = new ProcessBuilder(rightArgs);
-        pbRight.directory(new File(System.getProperty("user.dir")));
-        pbRight.redirectInput(ProcessBuilder.Redirect.PIPE); // Accept piped stdin
-        pbRight.redirectOutput(ProcessBuilder.Redirect.INHERIT);
-        pbRight.redirectError(ProcessBuilder.Redirect.INHERIT);
+            ProcessBuilder pbRight = new ProcessBuilder(rightArgs);
+            pbRight.directory(new File(System.getProperty("user.dir")));
+            pbRight.redirectInput(ProcessBuilder.Redirect.PIPE);
+            pbRight.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+            pbRight.redirectError(ProcessBuilder.Redirect.INHERIT);
 
-        Process pLeft = pbLeft.start();
-        Process pRight = pbRight.start();
+            Process pLeft = pbLeft.start();
+            Process pRight = pbRight.start();
 
-        // Relay output from left process stream directly to right process stream
-        try (InputStream leftOut = pLeft.getInputStream();
-             OutputStream rightIn = pRight.getOutputStream()) {
-            byte[] buffer = new byte[4096];
-            int bytesRead;
-            while ((bytesRead = leftOut.read(buffer)) != -1) {
-                rightIn.write(buffer, 0, bytesRead);
+            try (InputStream leftOut = pLeft.getInputStream();
+                 OutputStream rightIn = pRight.getOutputStream()) {
+                byte[] buffer = new byte[4096];
+                int bytesRead;
+                while ((bytesRead = leftOut.read(buffer)) != -1) {
+                    rightIn.write(buffer, 0, bytesRead);
+                    rightIn.flush();
+                }
+            } catch (Exception e) {}
+
+            pLeft.waitFor();
+            pRight.waitFor();
+        } 
+        // Case 2: Left side is built-in (e.g., echo apple | wc)
+        else if (leftBuiltin && !rightBuiltin) {
+            String leftOutput = executeBuiltinToBuffer(leftArgs, "");
+            
+            ProcessBuilder pbRight = new ProcessBuilder(rightArgs);
+            pbRight.directory(new File(System.getProperty("user.dir")));
+            pbRight.redirectInput(ProcessBuilder.Redirect.PIPE);
+            pbRight.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+            pbRight.redirectError(ProcessBuilder.Redirect.INHERIT);
+
+            Process pRight = pbRight.start();
+            try (OutputStream rightIn = pRight.getOutputStream()) {
+                rightIn.write(leftOutput.getBytes());
                 rightIn.flush();
             }
-        } catch (Exception e) {
-            // Ignore pipeline breaks
-        }
+            pRight.waitFor();
+        } 
+        // Case 3: Right side is built-in (e.g., ls | type exit)
+        else if (!leftBuiltin && rightBuiltin) {
+            ProcessBuilder pbLeft = new ProcessBuilder(leftArgs);
+            pbLeft.directory(new File(System.getProperty("user.dir")));
+            pbLeft.redirectInput(ProcessBuilder.Redirect.INHERIT);
+            pbLeft.redirectOutput(ProcessBuilder.Redirect.PIPE);
+            pbLeft.redirectError(ProcessBuilder.Redirect.INHERIT);
 
-        pLeft.waitFor();
-        pRight.waitFor();
+            Process pLeft = pbLeft.start();
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            try (InputStream leftOut = pLeft.getInputStream()) {
+                byte[] buffer = new byte[4096];
+                int bytesRead;
+                while ((bytesRead = leftOut.read(buffer)) != -1) {
+                    baos.write(buffer, 0, bytesRead);
+                }
+            }
+            pLeft.waitFor();
+            
+            String leftOutput = baos.toString();
+            String finalResult = executeBuiltinToBuffer(rightArgs, leftOutput);
+            System.out.print(finalResult);
+        } 
+        // Case 4: Both side are built-ins (e.g., echo hello | type echo)
+        else {
+            String leftOutput = executeBuiltinToBuffer(leftArgs, "");
+            String finalResult = executeBuiltinToBuffer(rightArgs, leftOutput);
+            System.out.print(finalResult);
+        }
+    }
+
+    private static boolean isBuiltin(String cmd) {
+        return cmd.equals("echo") || cmd.equals("exit") || cmd.equals("type") || cmd.equals("pwd") || cmd.equals("cd");
+    }
+
+    private static String executeBuiltinToBuffer(List<String> args, String stdinContext) throws Exception {
+        String cmd = args.get(0);
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        PrintStream ps = new PrintStream(baos);
+
+        if (cmd.equals("echo")) {
+            String out = String.join(" ", args.subList(1, args.size()));
+            ps.println(out);
+        } else if (cmd.equals("pwd")) {
+            ps.println(System.getProperty("user.dir"));
+        } else if (cmd.equals("exit")) {
+            System.exit(0);
+        } else if (cmd.equals("type")) {
+            if (args.size() >= 2) {
+                String target = args.get(1);
+                if (isBuiltin(target)) {
+                    ps.println(target + " is a shell builtin");
+                } else {
+                    String path = getPath(target);
+                    if (path != null) {
+                        ps.println(target + " is " + path);
+                    } else {
+                        ps.println(target + ": not found");
+                    }
+                }
+            }
+        } else if (cmd.equals("cd")) {
+            String dir = args.size() > 1 ? args.get(1) : "~";
+            if (dir.equals("~")) {
+                String homeDir = System.getenv("HOME");
+                if (homeDir != null) System.setProperty("user.dir", homeDir);
+            } else {
+                Path currentPath = Paths.get(System.getProperty("user.dir"));
+                Path newPath = currentPath.resolve(dir).normalize();
+                if (Files.isDirectory(newPath)) {
+                    System.setProperty("user.dir", newPath.toString());
+                } else {
+                    ps.println("cd: " + dir + ": No such file or directory");
+                }
+            }
+        }
+        
+        return baos.toString();
     }
 
     private static void executeSingleCommand(String input) throws Exception {
@@ -171,58 +269,24 @@ public class Main {
         if (stdoutFile != null) {
             File f = new File(stdoutFile);
             if (f.getParentFile() != null) f.getParentFile().mkdirs();
-            if (!isAppendStdout) {
-                Files.writeString(f.toPath(), "");
-            } else if (!f.exists()) {
-                f.createNewFile();
-            }
+            if (!isAppendStdout) Files.writeString(f.toPath(), "");
+            else if (!f.exists()) f.createNewFile();
         }
         if (stderrFile != null) {
             File f = new File(stderrFile);
             if (f.getParentFile() != null) f.getParentFile().mkdirs();
-            if (!isAppendStderr) {
-                Files.writeString(f.toPath(), "");
-            } else if (!f.exists()) {
-                f.createNewFile();
-            }
+            if (!isAppendStderr) Files.writeString(f.toPath(), "");
+            else if (!f.exists()) f.createNewFile();
         }
 
         String cmd = parsedArgs.get(0);
         
-        if (cmd.equals("exit")) {
-            System.exit(0);
-        } else if (cmd.equals("echo")) {
-            String out = String.join(" ", parsedArgs.subList(1, parsedArgs.size()));
-            writeOutput(out, stdoutFile, isAppendStdout);
-        } else if (cmd.equals("pwd")) {
-            writeOutput(System.getProperty("user.dir"), stdoutFile, isAppendStdout);
-        } else if (cmd.equals("cd")) {
-            String dir = parsedArgs.size() > 1 ? parsedArgs.get(1) : "~";
-            if (dir.equals("~")) {
-                String homeDir = System.getenv("HOME");
-                if (homeDir != null) System.setProperty("user.dir", homeDir);
+        if (isBuiltin(cmd)) {
+            String result = executeBuiltinToBuffer(parsedArgs, "");
+            if (stdoutFile != null) {
+                writeOutput(result.trim(), stdoutFile, isAppendStdout);
             } else {
-                Path currentPath = Paths.get(System.getProperty("user.dir"));
-                Path newPath = currentPath.resolve(dir).normalize();
-                if (Files.isDirectory(newPath)) {
-                    System.setProperty("user.dir", newPath.toString());
-                } else {
-                    writeError("cd: " + dir + ": No such file or directory", stderrFile, isAppendStderr);
-                }
-            }
-        } else if (cmd.equals("type")) {
-            if (parsedArgs.size() < 2) return;
-            String target = parsedArgs.get(1);
-            
-            if (target.equals("echo") || target.equals("exit") || target.equals("type") || target.equals("pwd") || target.equals("cd")) {
-                writeOutput(target + " is a shell builtin", stdoutFile, isAppendStdout);
-            } else {
-                String path = getPath(target);
-                if (path != null) {
-                    writeOutput(target + " is " + path, stdoutFile, isAppendStdout);
-                } else {
-                    writeError(target + ": not found", stderrFile, isAppendStderr);
-                }
+                System.out.print(result);
             }
         } else {
             String path = getPath(cmd);
