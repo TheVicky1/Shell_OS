@@ -51,25 +51,21 @@ public class Main {
 
     private static void handleMultiPipeline(String input) throws Exception {
         List<String> rawCommands = splitByUnquotedPipe(input);
-        List<ProcessBuilder> builders = new ArrayList<>();
-        
-        // Track built-ins if they appear in our pipeline sequence
-        String builtinBuffer = "";
-        
+        String currentInputData = ""; 
+
         for (int i = 0; i < rawCommands.size(); i++) {
             String rawCmd = rawCommands.get(i).trim();
             List<String> parsedArgs = parseInput(rawCmd);
             if (parsedArgs.isEmpty()) continue;
 
             String cmd = parsedArgs.get(0);
+            boolean isLast = (i == rawCommands.size() - 1);
 
             if (isBuiltin(cmd)) {
-                // Route built-ins through our internal stream context
-                builtinBuffer = executeBuiltinToBuffer(parsedArgs, builtinBuffer);
-                
-                if (i == rawCommands.size() - 1) {
-                    System.out.print(builtinBuffer);
-                    return;
+                // Built-ins execute instantly, processing current input and generating output
+                currentInputData = executeBuiltinToBuffer(parsedArgs, currentInputData);
+                if (isLast) {
+                    System.out.print(currentInputData);
                 }
             } else {
                 String path = getPath(cmd);
@@ -80,32 +76,59 @@ public class Main {
 
                 ProcessBuilder pb = new ProcessBuilder(parsedArgs);
                 pb.directory(new File(System.getProperty("user.dir")));
-                builders.add(pb);
+                
+                if (i == 0) {
+                    pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
+                } else {
+                    pb.redirectInput(ProcessBuilder.Redirect.PIPE);
+                }
+
+                if (isLast) {
+                    pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                } else {
+                    pb.redirectOutput(ProcessBuilder.Redirect.PIPE);
+                }
+                pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+
+                Process process = pb.start();
+
+                // Write the tracked data buffer from the previous pipeline step into the new process stdin
+                final String finalInputData = currentInputData;
+                final int index = i;
+                Thread inputThread = new Thread(() -> {
+                    if (index > 0 || !finalInputData.isEmpty()) {
+                        try (OutputStream os = process.getOutputStream()) {
+                            os.write(finalInputData.getBytes());
+                            os.flush();
+                        } catch (Exception e) {}
+                    }
+                });
+                inputThread.start();
+
+                // Read out the current process output so it can be passed along to the next loop step
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                Thread outputThread = new Thread(() -> {
+                    if (!isLast) {
+                        try (InputStream is = process.getInputStream()) {
+                            byte[] buffer = new byte[4096];
+                            int bytesRead;
+                            while ((bytesRead = is.read(buffer)) != -1) {
+                                baos.write(buffer, 0, bytesRead);
+                            }
+                        } catch (Exception e) {}
+                    }
+                });
+                outputThread.start();
+
+                process.waitFor();
+                inputThread.join();
+                outputThread.join();
+
+                if (!isLast) {
+                    currentInputData = baos.toString();
+                }
             }
         }
-
-        if (builders.isEmpty()) return;
-
-        // Configure standard I/O inherit behaviors for the boundaries of the pipeline
-        builders.get(0).redirectInput(ProcessBuilder.Redirect.INHERIT);
-        builders.get(builders.size() - 1).redirectOutput(ProcessBuilder.Redirect.INHERIT);
-        for (ProcessBuilder pb : builders) {
-            pb.redirectError(ProcessBuilder.Redirect.INHERIT);
-        }
-
-        // Start all external processes completely in parallel
-        List<Process> processes = ProcessBuilder.startPipeline(builders);
-
-        // Feed any leading built-in output context directly into the pipeline entry process
-        if (!builtinBuffer.isEmpty()) {
-            try (OutputStream os = processes.get(0).getOutputStream()) {
-                os.write(builtinBuffer.getBytes());
-                os.flush();
-            } catch (Exception e) {}
-        }
-
-        // Wait for the final trailing process execution block to complete cleanly
-        processes.get(processes.size() - 1).waitFor();
     }
 
     private static List<String> splitByUnquotedPipe(String input) {
