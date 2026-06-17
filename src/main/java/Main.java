@@ -23,6 +23,7 @@ public class Main {
 
     private static int jobCounter = 1;
     private static final List<BackgroundJob> activeJobs = new ArrayList<>();
+    private static final boolean IS_WINDOWS = System.getProperty("os.name").toLowerCase().contains("win");
 
     public static void main(String[] args) throws Exception {
         Scanner scanner = new Scanner(System.in);
@@ -117,6 +118,12 @@ public class Main {
                 }
             };
 
+            // Get OS-appropriate Home directory fallback
+            String homeDir = IS_WINDOWS ? System.getenv("USERPROFILE") : System.getenv("HOME");
+            if (homeDir == null) {
+                homeDir = System.getProperty("user.home");
+            }
+
             // 2. Check Builtins
             if (command.equals("echo")) {
                 StringBuilder sb = new StringBuilder();
@@ -130,16 +137,14 @@ public class Main {
                 shellOut.accept(System.getProperty("user.dir"));
             }
             else if (command.equals("cd")) {
-                String targetDir = tokens.size() > 1 ? tokens.get(1) : System.getenv("HOME");
+                String targetDir = tokens.size() > 1 ? tokens.get(1) : homeDir;
                 
                 if (targetDir.equals("~")) {
-                    targetDir = System.getenv("HOME");
+                    targetDir = homeDir;
                 }
                 
-                File directory;
-                if (targetDir.startsWith("/")) {
-                    directory = new File(targetDir);
-                } else {
+                File directory = new File(targetDir);
+                if (!directory.isAbsolute()) {
                     directory = new File(System.getProperty("user.dir"), targetDir);
                 }
                 
@@ -206,6 +211,9 @@ public class Main {
                 
                 if (executablePath != null) {
                     try {
+                        // Replace command token with absolute resolved path for safer execution context
+                        tokens.set(0, executablePath);
+                        
                         ProcessBuilder pb = new ProcessBuilder(tokens);
                         pb.directory(new File(System.getProperty("user.dir")));
                         
@@ -299,10 +307,15 @@ public class Main {
         }
 
         String[] directories = pathEnv.split(File.pathSeparator);
+        String[] extensions = IS_WINDOWS ? new String[]{".exe", ".bat", ".cmd", ""} : new String[]{""};
+
         for (String directory : directories) {
-            File file = new File(directory, command);
-            if (file.exists() && file.canExecute()) {
-                return file.getAbsolutePath();
+            for (String ext : extensions) {
+                String fullCommandName = command.toLowerCase().endsWith(ext) || ext.isEmpty() ? command : command + ext;
+                File file = new File(directory, fullCommandName);
+                if (file.exists() && file.isFile() && (IS_WINDOWS || file.canExecute())) {
+                    return file.getAbsolutePath();
+                }
             }
         }
         return null;
