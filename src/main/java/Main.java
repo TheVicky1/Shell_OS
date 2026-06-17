@@ -229,11 +229,11 @@ public class Main {
                     deadJobsPrinted++;
                 }
 
-                // %-20s left-aligns the status string within a fixed 20-character width column
+                // Explicit left-aligned space formatting matching standard Linux behavior exactly
                 if (job.status.equals("Done")) {
-                    ps.printf("[%d]%c %-20s%s\n", job.jobId, marker, "Running".equals(job.status) ? "Running" : "Done", job.commandString);
+                    ps.printf("[%d]%c Done                %s\n", job.jobId, marker, job.commandString);
                 } else {
-                    ps.printf("[%d]%c %-20s%s &\n", job.jobId, marker, "Running", job.commandString);
+                    ps.printf("[%d]%c Running             %s &\n", job.jobId, marker, job.commandString);
                 }
                 
                 if (job.status.equals("Running")) {
