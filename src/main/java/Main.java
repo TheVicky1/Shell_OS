@@ -202,7 +202,6 @@ public class Main {
         } else if (cmd.equals("jobs")) {
             List<Job> retaining = new ArrayList<>();
             for (Job job : activeJobs) {
-                // Formatting matches the required spec: e.g. [1]+ Running sleep 10 &
                 ps.printf("[%d]+ %s\t%s &\n", job.jobId, job.status, job.commandString);
                 if (job.status.equals("Running")) {
                     retaining.add(job);
@@ -241,8 +240,10 @@ public class Main {
     }
 
     private static void executeSingleCommand(String input) throws Exception {
-        boolean isBackground = false;
         String commandStringToRun = input.trim();
+        boolean isBackground = false;
+
+        // Check for unquoted trailing '&' safely at the raw input level
         if (commandStringToRun.endsWith("&") && !isEndingAmperSandQuoted(commandStringToRun)) {
             isBackground = true;
             commandStringToRun = commandStringToRun.substring(0, commandStringToRun.length() - 1).trim();
@@ -250,6 +251,9 @@ public class Main {
 
         List<String> parsedArgs = parseInput(commandStringToRun);
         if (parsedArgs.isEmpty()) return;
+
+        // Reconstruct precise clean command string for jobs table storage
+        String cleanCommandString = String.join(" ", parsedArgs);
         
         String stdoutFile = null;
         String stderrFile = null;
@@ -337,7 +341,8 @@ public class Main {
                     if (isBackground) {
                         long pid = process.pid();
                         int jobId = nextJobId++;
-                        activeJobs.add(new Job(jobId, pid, commandStringToRun, process));
+                        System.out.printf("[%d] %d\n", jobId, pid);
+                        activeJobs.add(new Job(jobId, pid, cleanCommandString, process));
                     } else {
                         process.waitFor();
                     }
