@@ -229,11 +229,11 @@ public class Main {
                     deadJobsPrinted++;
                 }
 
-                // Standard shell job layout using tab formatting constraints expected by the test framework
+                // %-20s left-aligns the status string within a fixed 20-character width column
                 if (job.status.equals("Done")) {
-                    ps.printf("[%d]%c Done\t\t%s\n", job.jobId, marker, job.commandString);
+                    ps.printf("[%d]%c %-20s%s\n", job.jobId, marker, "Running".equals(job.status) ? "Running" : "Done", job.commandString);
                 } else {
-                    ps.printf("[%d]%c %s\t%s &\n", job.jobId, marker, job.status, job.commandString);
+                    ps.printf("[%d]%c %-20s%s &\n", job.jobId, marker, "Running", job.commandString);
                 }
                 
                 if (job.status.equals("Running")) {
