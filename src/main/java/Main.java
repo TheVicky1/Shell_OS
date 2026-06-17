@@ -23,7 +23,9 @@ public class Main {
 
                 File dir;
 
-                if (path.startsWith("/")) {
+                if (path.equals("~")) {
+                    dir = new File(System.getenv("HOME"));
+                } else if (path.startsWith("/")) {
                     dir = new File(path);
                 } else {
                     dir = new File(currentDirectory, path);
@@ -62,8 +64,8 @@ public class Main {
 
                     boolean found = false;
 
-                    for (String path : paths) {
-                        File file = new File(path, command);
+                    for (String pathEntry : paths) {
+                        File file = new File(pathEntry, command);
 
                         if (file.exists() && file.canExecute()) {
                             System.out.println(command + " is " + file.getAbsolutePath());
@@ -87,8 +89,8 @@ public class Main {
 
                 File executable = null;
 
-                for (String path : paths) {
-                    File file = new File(path, command);
+                for (String pathEntry : paths) {
+                    File file = new File(pathEntry, command);
 
                     if (file.exists() && file.canExecute()) {
                         executable = file;
@@ -102,9 +104,8 @@ public class Main {
                             .directory(currentDirectory)
                             .start();
 
-                    BufferedReader reader =
-                            new BufferedReader(
-                                    new InputStreamReader(process.getInputStream()));
+                    BufferedReader reader = new BufferedReader(
+                            new InputStreamReader(process.getInputStream()));
 
                     String line;
 
