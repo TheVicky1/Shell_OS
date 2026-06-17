@@ -27,11 +27,7 @@ public class Main {
 
             // Handle 'exit'
             if (command.equals("exit")) {
-                if (parsedArgs.size() > 1 && parsedArgs.get(1).equals("0")) {
-                    System.exit(0);
-                } else {
-                    System.exit(0); 
-                }
+                System.exit(0);
             } 
             // Handle 'echo'
             else if (command.equals("echo")) {
@@ -50,7 +46,7 @@ public class Main {
                     continue;
                 }
                 String targetCmd = parsedArgs.get(1);
-                if (targetCmd.equals("exit") || targetCmd.equals("echo") || targetCmd.equals("type") || targetCmd.equals("pwd")) {
+                if (targetCmd.equals("exit") || targetCmd.equals("echo") || targetCmd.equals("type") || targetCmd.equals("pwd") || targetCmd.equals("cd")) {
                     System.out.println(targetCmd + " is a shell builtin");
                 } else {
                     String path = getPath(targetCmd);
@@ -64,6 +60,28 @@ public class Main {
             // Handle 'pwd'
             else if (command.equals("pwd")) {
                 System.out.println(System.getProperty("user.dir"));
+            }
+            // Handle 'cd' (Added to fix your current test failure!)
+            else if (command.equals("cd")) {
+                String targetDir = parsedArgs.size() > 1 ? parsedArgs.get(1) : System.getenv("HOME");
+                
+                // Handle '~' shortcut for home directory
+                if (targetDir.equals("~")) {
+                    targetDir = System.getenv("HOME");
+                }
+
+                File dir = new File(targetDir);
+                // If it's a relative path, resolve it against the current directory
+                if (!dir.isAbsolute()) {
+                    dir = new File(System.getProperty("user.dir"), targetDir);
+                }
+
+                if (dir.exists() && dir.isDirectory()) {
+                    // Update the working directory system property
+                    System.setProperty("user.dir", dir.getCanonicalPath());
+                } else {
+                    System.out.println("cd: " + targetDir + ": No such file or directory");
+                }
             }
             // Handle external programs (like cat)
             else {
@@ -98,27 +116,26 @@ public class Main {
         StringBuilder currentArg = new StringBuilder();
         boolean inSingleQuotes = false;
         boolean inDoubleQuotes = false;
-        boolean hasContent = false; // Tracks if we've built an argument (even if empty like "")
+        boolean hasContent = false;
 
         for (int i = 0; i < input.length(); i++) {
             char c = input.charAt(i);
 
             if (inSingleQuotes) {
                 if (c == '\'') {
-                    inSingleQuotes = false; // Close single quote
+                    inSingleQuotes = false;
                 } else {
                     currentArg.append(c);
                 }
                 hasContent = true;
             } else if (inDoubleQuotes) {
                 if (c == '"') {
-                    inDoubleQuotes = false; // Close double quote
+                    inDoubleQuotes = false;
                 } else {
                     currentArg.append(c);
                 }
                 hasContent = true;
             } else {
-                // Outside any quotes
                 if (c == '\'') {
                     inSingleQuotes = true;
                     hasContent = true;
@@ -126,7 +143,6 @@ public class Main {
                     inDoubleQuotes = true;
                     hasContent = true;
                 } else if (c == ' ' || c == '\t') {
-                    // Space acts as a delimiter only when outside quotes
                     if (hasContent) {
                         args.add(currentArg.toString());
                         currentArg.setLength(0);
@@ -139,7 +155,6 @@ public class Main {
             }
         }
 
-        // Add the trailing argument if there is one remaining
         if (hasContent) {
             args.add(currentArg.toString());
         }
