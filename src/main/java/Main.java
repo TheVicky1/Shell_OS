@@ -22,7 +22,8 @@ public class Main {
             
             String stdoutFile = null;
             String stderrFile = null;
-            boolean isAppendStdout = false; // Tracks if we should append for stdout
+            boolean isAppendStdout = false; 
+            boolean isAppendStderr = false; // Tracks if we should append for stderr
             
             for (int i = 0; i < parsedArgs.size(); i++) {
                 String arg = parsedArgs.get(i);
@@ -42,9 +43,18 @@ public class Main {
                         parsedArgs.remove(i);
                         i--; 
                     }
+                } else if (arg.equals("2>>")) {
+                    if (i + 1 < parsedArgs.size()) {
+                        stderrFile = parsedArgs.get(i + 1);
+                        isAppendStderr = true;
+                        parsedArgs.remove(i + 1);
+                        parsedArgs.remove(i);
+                        i--; 
+                    }
                 } else if (arg.equals("2>")) {
                     if (i + 1 < parsedArgs.size()) {
                         stderrFile = parsedArgs.get(i + 1);
+                        isAppendStderr = false;
                         parsedArgs.remove(i + 1);
                         parsedArgs.remove(i);
                         i--; 
@@ -54,21 +64,25 @@ public class Main {
             
             if (parsedArgs.isEmpty()) continue;
 
-            // Handle initial file validation/creation
+            // Handle initial file validation/creation for stdout
             if (stdoutFile != null) {
                 File f = new File(stdoutFile);
                 if (f.getParentFile() != null) f.getParentFile().mkdirs();
-                // Only overwrite with an empty string if we are NOT in append mode
                 if (!isAppendStdout) {
                     Files.writeString(f.toPath(), "");
                 } else if (!f.exists()) {
                     f.createNewFile();
                 }
             }
+            // Handle initial file validation/creation for stderr
             if (stderrFile != null) {
                 File f = new File(stderrFile);
                 if (f.getParentFile() != null) f.getParentFile().mkdirs();
-                Files.writeString(f.toPath(), "");
+                if (!isAppendStderr) {
+                    Files.writeString(f.toPath(), "");
+                } else if (!f.exists()) {
+                    f.createNewFile();
+                }
             }
 
             String cmd = parsedArgs.get(0);
@@ -91,7 +105,7 @@ public class Main {
                     if (Files.isDirectory(newPath)) {
                         System.setProperty("user.dir", newPath.toString());
                     } else {
-                        writeError("cd: " + dir + ": No such file or directory", stderrFile);
+                        writeError("cd: " + dir + ": No such file or directory", stderrFile, isAppendStderr);
                     }
                 }
             } else if (cmd.equals("type")) {
@@ -105,7 +119,7 @@ public class Main {
                     if (path != null) {
                         writeOutput(target + " is " + path, stdoutFile, isAppendStdout);
                     } else {
-                        writeError(target + ": not found", stderrFile);
+                        writeError(target + ": not found", stderrFile, isAppendStderr);
                     }
                 }
             } else {
@@ -128,7 +142,11 @@ public class Main {
                         
                         if (stderrFile != null) {
                             File f = new File(stderrFile);
-                            pb.redirectError(f);
+                            if (isAppendStderr) {
+                                pb.redirectError(ProcessBuilder.Redirect.appendTo(f));
+                            } else {
+                                pb.redirectError(f);
+                            }
                         } else {
                             pb.redirectError(ProcessBuilder.Redirect.INHERIT);
                         }
@@ -136,10 +154,10 @@ public class Main {
                         Process process = pb.start();
                         process.waitFor();
                     } catch (Exception e) {
-                        writeError(cmd + ": command not found", stderrFile);
+                        writeError(cmd + ": command not found", stderrFile, isAppendStderr);
                     }
                 } else {
-                    writeError(cmd + ": command not found", stderrFile);
+                    writeError(cmd + ": command not found", stderrFile, isAppendStderr);
                 }
             }
         }
@@ -162,11 +180,15 @@ public class Main {
         }
     }
 
-    private static void writeError(String errorMsg, String redirectFile) {
+    private static void writeError(String errorMsg, String redirectFile, boolean append) {
         if (redirectFile != null) {
             try {
                 File f = new File(redirectFile);
-                Files.writeString(f.toPath(), errorMsg + "\n");
+                if (append) {
+                    Files.writeString(f.toPath(), errorMsg + "\n", StandardOpenOption.APPEND);
+                } else {
+                    Files.writeString(f.toPath(), errorMsg + "\n");
+                }
             } catch (Exception e) {
                 System.out.println("Error writing to file");
             }
