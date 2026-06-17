@@ -19,11 +19,9 @@ public class Main {
             List<String> parsedArgs = parseInput(input);
             if (parsedArgs.isEmpty()) continue;
             
-            // NEW: Track both output AND error files
             String stdoutFile = null;
             String stderrFile = null;
             
-            // Check for redirection operators safely by iterating and removing matches
             for (int i = 0; i < parsedArgs.size(); i++) {
                 String arg = parsedArgs.get(i);
                 if (arg.equals(">") || arg.equals("1>")) {
@@ -31,19 +29,32 @@ public class Main {
                         stdoutFile = parsedArgs.get(i + 1);
                         parsedArgs.remove(i + 1);
                         parsedArgs.remove(i);
-                        i--; // Adjust index since we shrank the list
+                        i--; 
                     }
                 } else if (arg.equals("2>")) {
                     if (i + 1 < parsedArgs.size()) {
                         stderrFile = parsedArgs.get(i + 1);
                         parsedArgs.remove(i + 1);
                         parsedArgs.remove(i);
-                        i--; // Adjust index since we shrank the list
+                        i--; 
                     }
                 }
             }
             
             if (parsedArgs.isEmpty()) continue;
+
+            // NEW FIX: Create the files immediately so they exist even if no output/error is written!
+            if (stdoutFile != null) {
+                File f = new File(stdoutFile);
+                if (f.getParentFile() != null) f.getParentFile().mkdirs();
+                Files.writeString(f.toPath(), "");
+            }
+            if (stderrFile != null) {
+                File f = new File(stderrFile);
+                if (f.getParentFile() != null) f.getParentFile().mkdirs();
+                Files.writeString(f.toPath(), "");
+            }
+
             String cmd = parsedArgs.get(0);
             
             if (cmd.equals("exit")) {
@@ -64,7 +75,6 @@ public class Main {
                     if (Files.isDirectory(newPath)) {
                         System.setProperty("user.dir", newPath.toString());
                     } else {
-                        // Send errors to our new error handler
                         writeError("cd: " + dir + ": No such file or directory", stderrFile);
                     }
                 }
@@ -89,19 +99,15 @@ public class Main {
                         ProcessBuilder pb = new ProcessBuilder(parsedArgs);
                         pb.directory(new File(System.getProperty("user.dir")));
                         
-                        // Handle standard output
                         if (stdoutFile != null) {
                             File f = new File(stdoutFile);
-                            if (f.getParentFile() != null) f.getParentFile().mkdirs();
                             pb.redirectOutput(f);
                         } else {
                             pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                         }
                         
-                        // NEW: Handle standard error
                         if (stderrFile != null) {
                             File f = new File(stderrFile);
-                            if (f.getParentFile() != null) f.getParentFile().mkdirs();
                             pb.redirectError(f);
                         } else {
                             pb.redirectError(ProcessBuilder.Redirect.INHERIT);
@@ -123,7 +129,6 @@ public class Main {
         if (redirectFile != null) {
             try {
                 File f = new File(redirectFile);
-                if (f.getParentFile() != null) f.getParentFile().mkdirs();
                 Files.writeString(f.toPath(), output + "\n");
             } catch (Exception e) {
                 System.out.println("Error writing to file");
@@ -133,12 +138,10 @@ public class Main {
         }
     }
 
-    // NEW HELPER: Handles routing error messages properly
     private static void writeError(String errorMsg, String redirectFile) {
         if (redirectFile != null) {
             try {
                 File f = new File(redirectFile);
-                if (f.getParentFile() != null) f.getParentFile().mkdirs();
                 Files.writeString(f.toPath(), errorMsg + "\n");
             } catch (Exception e) {
                 System.out.println("Error writing to file");
@@ -148,7 +151,6 @@ public class Main {
         }
     }
 
-    // UNCHANGED PARSER
     private static List<String> parseInput(String input) {
         List<String> args = new ArrayList<>();
         StringBuilder currentArg = new StringBuilder();
@@ -206,7 +208,6 @@ public class Main {
         return args;
     }
 
-    // UNCHANGED HELPER
     private static String getPath(String cmd) {
         String pathEnv = System.getenv("PATH");
         if (pathEnv != null) {
