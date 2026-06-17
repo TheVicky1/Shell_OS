@@ -20,18 +20,27 @@ public class Main {
             } else if (input.startsWith("cd ")) {
 
                 String path = input.substring(3);
-                File dir = new File(path);
+
+                File dir;
+
+                if (path.startsWith("/")) {
+                    dir = new File(path);
+                } else {
+                    dir = new File(currentDirectory, path);
+                }
 
                 if (dir.exists() && dir.isDirectory()) {
-                    currentDirectory = dir;
+                    currentDirectory = dir.getCanonicalFile();
                 } else {
                     System.out.println("cd: " + path + ": No such file or directory");
                 }
 
             } else if (input.equals("pwd")) {
+
                 System.out.println(currentDirectory.getAbsolutePath());
 
             } else if (input.startsWith("echo ")) {
+
                 System.out.println(input.substring(5));
 
             } else if (input.startsWith("type ")) {
@@ -93,8 +102,9 @@ public class Main {
                             .directory(currentDirectory)
                             .start();
 
-                    BufferedReader reader = new BufferedReader(
-                            new InputStreamReader(process.getInputStream()));
+                    BufferedReader reader =
+                            new BufferedReader(
+                                    new InputStreamReader(process.getInputStream()));
 
                     String line;
 
