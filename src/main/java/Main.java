@@ -2,6 +2,7 @@ import java.util.Scanner;
 import java.io.File;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.nio.file.Paths;
 
 public class Main {
     public static void main(String[] args) throws Exception {
@@ -14,6 +15,8 @@ public class Main {
 
             if (input.equals("exit")) {
                 break;
+            } else if (input.equals("pwd")) {
+                System.out.println(Paths.get("").toAbsolutePath().toString());
             } else if (input.startsWith("echo ")) {
                 System.out.println(input.substring(5));
             } else if (input.startsWith("type ")) {
@@ -21,7 +24,8 @@ public class Main {
 
                 if (command.equals("echo") ||
                     command.equals("exit") ||
-                    command.equals("type")) {
+                    command.equals("type") ||
+                    command.equals("pwd")) {
 
                     System.out.println(command + " is a shell builtin");
 
