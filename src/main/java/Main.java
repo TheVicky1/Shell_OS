@@ -229,11 +229,11 @@ public class Main {
                     deadJobsPrinted++;
                 }
 
-                // Explicitly align spaces matching expected tester output fields
+                // Standard shell job layout using tab formatting constraints expected by the test framework
                 if (job.status.equals("Done")) {
-                    ps.printf("[%d]%c Done                    %s\n", job.jobId, marker, job.commandString);
+                    ps.printf("[%d]%c Done\t\t%s\n", job.jobId, marker, job.commandString);
                 } else {
-                    ps.printf("[%d]%c Running                 %s &\n", job.jobId, marker, job.commandString);
+                    ps.printf("[%d]%c %s\t%s &\n", job.jobId, marker, job.status, job.commandString);
                 }
                 
                 if (job.status.equals("Running")) {
