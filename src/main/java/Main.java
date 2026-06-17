@@ -2,9 +2,11 @@ import java.util.Scanner;
 import java.io.File;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
-import java.nio.file.Paths;
 
 public class Main {
+
+    private static File currentDirectory = new File(System.getProperty("user.dir"));
+
     public static void main(String[] args) throws Exception {
         Scanner scanner = new Scanner(System.in);
 
@@ -15,21 +17,37 @@ public class Main {
 
             if (input.equals("exit")) {
                 break;
+            } else if (input.startsWith("cd ")) {
+
+                String path = input.substring(3);
+                File dir = new File(path);
+
+                if (dir.exists() && dir.isDirectory()) {
+                    currentDirectory = dir;
+                } else {
+                    System.out.println("cd: " + path + ": No such file or directory");
+                }
+
             } else if (input.equals("pwd")) {
-                System.out.println(Paths.get("").toAbsolutePath().toString());
+                System.out.println(currentDirectory.getAbsolutePath());
+
             } else if (input.startsWith("echo ")) {
                 System.out.println(input.substring(5));
+
             } else if (input.startsWith("type ")) {
+
                 String command = input.substring(5);
 
-                if (command.equals("echo") ||
-                    command.equals("exit") ||
-                    command.equals("type") ||
-                    command.equals("pwd")) {
+                if (command.equals("echo")
+                        || command.equals("exit")
+                        || command.equals("type")
+                        || command.equals("pwd")
+                        || command.equals("cd")) {
 
                     System.out.println(command + " is a shell builtin");
 
                 } else {
+
                     String pathEnv = System.getenv("PATH");
                     String[] paths = pathEnv.split(":");
 
@@ -49,7 +67,9 @@ public class Main {
                         System.out.println(command + ": not found");
                     }
                 }
+
             } else {
+
                 String[] parts = input.split(" ");
                 String command = parts[0];
 
@@ -68,18 +88,22 @@ public class Main {
                 }
 
                 if (executable != null) {
-                    Process process = new ProcessBuilder(parts).start();
 
-                    BufferedReader reader =
-                            new BufferedReader(
-                                    new InputStreamReader(process.getInputStream()));
+                    Process process = new ProcessBuilder(parts)
+                            .directory(currentDirectory)
+                            .start();
+
+                    BufferedReader reader = new BufferedReader(
+                            new InputStreamReader(process.getInputStream()));
 
                     String line;
+
                     while ((line = reader.readLine()) != null) {
                         System.out.println(line);
                     }
 
                     process.waitFor();
+
                 } else {
                     System.out.println(input + ": command not found");
                 }
