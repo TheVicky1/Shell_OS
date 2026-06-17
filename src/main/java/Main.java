@@ -50,9 +50,9 @@ public class Main {
 
                 String text = input.substring(5);
 
-                List<String> args = parseCommand(text);
+                List<String> echoArgs = parseCommand(text);
 
-                System.out.println(String.join(" ", args));
+                System.out.println(String.join(" ", echoArgs));
             }
 
             else if (input.startsWith("type ")) {
