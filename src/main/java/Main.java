@@ -5,6 +5,7 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
 
 public class Main {
     public static void main(String[] args) throws Exception {
@@ -21,12 +22,22 @@ public class Main {
             
             String stdoutFile = null;
             String stderrFile = null;
+            boolean isAppendStdout = false; // Tracks if we should append for stdout
             
             for (int i = 0; i < parsedArgs.size(); i++) {
                 String arg = parsedArgs.get(i);
-                if (arg.equals(">") || arg.equals("1>")) {
+                if (arg.equals(">>") || arg.equals("1>>")) {
                     if (i + 1 < parsedArgs.size()) {
                         stdoutFile = parsedArgs.get(i + 1);
+                        isAppendStdout = true;
+                        parsedArgs.remove(i + 1);
+                        parsedArgs.remove(i);
+                        i--; 
+                    }
+                } else if (arg.equals(">") || arg.equals("1>")) {
+                    if (i + 1 < parsedArgs.size()) {
+                        stdoutFile = parsedArgs.get(i + 1);
+                        isAppendStdout = false;
                         parsedArgs.remove(i + 1);
                         parsedArgs.remove(i);
                         i--; 
@@ -43,11 +54,16 @@ public class Main {
             
             if (parsedArgs.isEmpty()) continue;
 
-            // NEW FIX: Create the files immediately so they exist even if no output/error is written!
+            // Handle initial file validation/creation
             if (stdoutFile != null) {
                 File f = new File(stdoutFile);
                 if (f.getParentFile() != null) f.getParentFile().mkdirs();
-                Files.writeString(f.toPath(), "");
+                // Only overwrite with an empty string if we are NOT in append mode
+                if (!isAppendStdout) {
+                    Files.writeString(f.toPath(), "");
+                } else if (!f.exists()) {
+                    f.createNewFile();
+                }
             }
             if (stderrFile != null) {
                 File f = new File(stderrFile);
@@ -61,9 +77,9 @@ public class Main {
                 break;
             } else if (cmd.equals("echo")) {
                 String out = String.join(" ", parsedArgs.subList(1, parsedArgs.size()));
-                writeOutput(out, stdoutFile);
+                writeOutput(out, stdoutFile, isAppendStdout);
             } else if (cmd.equals("pwd")) {
-                writeOutput(System.getProperty("user.dir"), stdoutFile);
+                writeOutput(System.getProperty("user.dir"), stdoutFile, isAppendStdout);
             } else if (cmd.equals("cd")) {
                 String dir = parsedArgs.size() > 1 ? parsedArgs.get(1) : "~";
                 if (dir.equals("~")) {
@@ -83,11 +99,11 @@ public class Main {
                 String target = parsedArgs.get(1);
                 
                 if (target.equals("echo") || target.equals("exit") || target.equals("type") || target.equals("pwd") || target.equals("cd")) {
-                    writeOutput(target + " is a shell builtin", stdoutFile);
+                    writeOutput(target + " is a shell builtin", stdoutFile, isAppendStdout);
                 } else {
                     String path = getPath(target);
                     if (path != null) {
-                        writeOutput(target + " is " + path, stdoutFile);
+                        writeOutput(target + " is " + path, stdoutFile, isAppendStdout);
                     } else {
                         writeError(target + ": not found", stderrFile);
                     }
@@ -101,7 +117,11 @@ public class Main {
                         
                         if (stdoutFile != null) {
                             File f = new File(stdoutFile);
-                            pb.redirectOutput(f);
+                            if (isAppendStdout) {
+                                pb.redirectOutput(ProcessBuilder.Redirect.appendTo(f));
+                            } else {
+                                pb.redirectOutput(f);
+                            }
                         } else {
                             pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                         }
@@ -125,11 +145,15 @@ public class Main {
         }
     }
 
-    private static void writeOutput(String output, String redirectFile) {
+    private static void writeOutput(String output, String redirectFile, boolean append) {
         if (redirectFile != null) {
             try {
                 File f = new File(redirectFile);
-                Files.writeString(f.toPath(), output + "\n");
+                if (append) {
+                    Files.writeString(f.toPath(), output + "\n", StandardOpenOption.APPEND);
+                } else {
+                    Files.writeString(f.toPath(), output + "\n");
+                }
             } catch (Exception e) {
                 System.out.println("Error writing to file");
             }
@@ -147,7 +171,7 @@ public class Main {
                 System.out.println("Error writing to file");
             }
         } else {
-            System.out.println(errorMsg);
+            System.err.println(errorMsg);
         }
     }
 
