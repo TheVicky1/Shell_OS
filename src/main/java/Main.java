@@ -12,10 +12,31 @@ import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 
 public class Main {
+    // Class to track background tasks
+    private static class Job {
+        int jobId;
+        long pid;
+        String commandString;
+        Process process;
+        String status; // "Running" or "Done"
+
+        Job(int jobId, long pid, String commandString, Process process) {
+            this.jobId = jobId;
+            this.pid = pid;
+            this.commandString = commandString;
+            this.process = process;
+            this.status = "Running";
+        }
+    }
+
+    private static final List<Job> activeJobs = new ArrayList<>();
+    private static int nextJobId = 1;
+
     public static void main(String[] args) throws Exception {
         Scanner scanner = new Scanner(System.in);
         
         while (true) {
+            cleanUpFinishedJobs(); // Reap completed tasks quietly at the prompt loop
             System.out.print("$ ");
             if (!scanner.hasNextLine()) break;
             String input = scanner.nextLine();
@@ -31,20 +52,23 @@ public class Main {
         }
     }
 
+    private static void cleanUpFinishedJobs() {
+        for (Job job : activeJobs) {
+            if (job.status.equals("Running") && !job.process.isAlive()) {
+                job.status = "Done";
+            }
+        }
+    }
+
     private static boolean hasUnquotedPipe(String input) {
         boolean inSingleQuotes = false;
         boolean inDoubleQuotes = false;
         for (int i = 0; i < input.length(); i++) {
             char c = input.charAt(i);
-            if (c == '\'' && !inDoubleQuotes) {
-                inSingleQuotes = !inSingleQuotes;
-            } else if (c == '"' && !inSingleQuotes) {
-                inDoubleQuotes = !inDoubleQuotes;
-            } else if (c == '\\' && !inSingleQuotes && !inDoubleQuotes) {
-                i++; 
-            } else if (c == '|' && !inSingleQuotes && !inDoubleQuotes) {
-                return true;
-            }
+            if (c == '\'' && !inDoubleQuotes) inSingleQuotes = !inSingleQuotes;
+            else if (c == '"' && !inSingleQuotes) inDoubleQuotes = !inDoubleQuotes;
+            else if (c == '\\' && !inSingleQuotes && !inDoubleQuotes) i++; 
+            else if (c == '|' && !inSingleQuotes && !inDoubleQuotes) return true;
         }
         return false;
     }
@@ -63,11 +87,8 @@ public class Main {
 
             if (isBuiltin(cmd)) {
                 currentInputData = executeBuiltinToBuffer(parsedArgs, currentInputData);
-                if (isLast) {
-                    System.out.print(currentInputData);
-                }
+                if (isLast) System.out.print(currentInputData);
             } else {
-                // If the command is external, collect it along with any consecutive external commands
                 List<ProcessBuilder> builders = new ArrayList<>();
                 int j = i;
                 
@@ -75,10 +96,7 @@ public class Main {
                     String extRaw = rawCommands.get(j).trim();
                     List<String> extArgs = parseInput(extRaw);
                     if (extArgs.isEmpty()) break;
-                    
-                    if (isBuiltin(extArgs.get(0))) {
-                        break; // Stop collecting if we encounter a built-in mid-stream
-                    }
+                    if (isBuiltin(extArgs.get(0))) break;
                     
                     String path = getPath(extArgs.get(0));
                     if (path == null) {
@@ -93,7 +111,6 @@ public class Main {
                     j++;
                 }
 
-                // Configure standard boundaries for this sub-pipeline chain
                 if (i == 0 && currentInputData.isEmpty()) {
                     builders.get(0).redirectInput(ProcessBuilder.Redirect.INHERIT);
                 } else {
@@ -107,10 +124,8 @@ public class Main {
                     builders.get(builders.size() - 1).redirectOutput(ProcessBuilder.Redirect.PIPE);
                 }
 
-                // Launch the collected process chain natively in parallel
                 List<Process> processes = ProcessBuilder.startPipeline(builders);
 
-                // Write previous buffer data into the entrance of the chain asynchronously
                 final String finalInputData = currentInputData;
                 Process firstProcess = processes.get(0);
                 Thread inputThread = new Thread(() -> {
@@ -123,7 +138,6 @@ public class Main {
                 });
                 inputThread.start();
 
-                // Intercept the final execution block exit stream if another command follows
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
                 Process lastProcess = processes.get(processes.size() - 1);
                 Thread outputThread = new Thread(() -> {
@@ -139,16 +153,11 @@ public class Main {
                 });
                 outputThread.start();
 
-                // Wait for execution completion blocks safely
                 lastProcess.waitFor();
                 inputThread.join();
                 outputThread.join();
 
-                if (!chainEndsPipeline) {
-                    currentInputData = baos.toString();
-                }
-
-                // Fast-forward the parent loop counter to the end of our current process chain
+                if (!chainEndsPipeline) currentInputData = baos.toString();
                 i = j - 1;
             }
         }
@@ -175,7 +184,8 @@ public class Main {
     }
 
     private static boolean isBuiltin(String cmd) {
-        return cmd.equals("echo") || cmd.equals("exit") || cmd.equals("type") || cmd.equals("pwd") || cmd.equals("cd");
+        return cmd.equals("echo") || cmd.equals("exit") || cmd.equals("type") || 
+               cmd.equals("pwd") || cmd.equals("cd") || cmd.equals("jobs");
     }
 
     private static String executeBuiltinToBuffer(List<String> args, String stdinContext) throws Exception {
@@ -190,6 +200,17 @@ public class Main {
             ps.println(System.getProperty("user.dir"));
         } else if (cmd.equals("exit")) {
             System.exit(0);
+        } else if (cmd.equals("jobs")) {
+            // Display active or recently finished background jobs
+            List<Job> retaining = new ArrayList<>();
+            for (Job job : activeJobs) {
+                ps.printf("[%d] %d %s %s\n", job.jobId, job.pid, job.status, job.commandString);
+                if (job.status.equals("Running")) {
+                    retaining.add(job);
+                }
+            }
+            activeJobs.clear();
+            activeJobs.addAll(retaining); // Clear out "Done" markers after they are displayed once
         } else if (cmd.equals("type")) {
             if (args.size() >= 2) {
                 String target = args.get(1);
@@ -197,11 +218,8 @@ public class Main {
                     ps.println(target + " is a shell builtin");
                 } else {
                     String path = getPath(target);
-                    if (path != null) {
-                        ps.println(target + " is " + path);
-                    } else {
-                        ps.println(target + ": not found");
-                    }
+                    if (path != null) ps.println(target + " is " + path);
+                    else ps.println(target + ": not found");
                 }
             }
         } else if (cmd.equals("cd")) {
@@ -224,7 +242,15 @@ public class Main {
     }
 
     private static void executeSingleCommand(String input) throws Exception {
-        List<String> parsedArgs = parseInput(input);
+        // Detect background command modifier '&' outside of quotes
+        boolean isBackground = false;
+        String commandStringToRun = input.trim();
+        if (commandStringToRun.endsWith("&") && !isEndingAmperSandQuoted(commandStringToRun)) {
+            isBackground = true;
+            commandStringToRun = commandStringToRun.substring(0, commandStringToRun.length() - 1).trim();
+        }
+
+        List<String> parsedArgs = parseInput(commandStringToRun);
         if (parsedArgs.isEmpty()) return;
         
         String stdoutFile = null;
@@ -238,33 +264,25 @@ public class Main {
                 if (i + 1 < parsedArgs.size()) {
                     stdoutFile = parsedArgs.get(i + 1);
                     isAppendStdout = true;
-                    parsedArgs.remove(i + 1);
-                    parsedArgs.remove(i);
-                    i--; 
+                    parsedArgs.remove(i + 1); parsedArgs.remove(i); i--; 
                 }
             } else if (arg.equals(">") || arg.equals("1>")) {
                 if (i + 1 < parsedArgs.size()) {
                     stdoutFile = parsedArgs.get(i + 1);
                     isAppendStdout = false;
-                    parsedArgs.remove(i + 1);
-                    parsedArgs.remove(i);
-                    i--; 
+                    parsedArgs.remove(i + 1); parsedArgs.remove(i); i--; 
                 }
             } else if (arg.equals("2>>")) {
                 if (i + 1 < parsedArgs.size()) {
                     stderrFile = parsedArgs.get(i + 1);
                     isAppendStderr = true;
-                    parsedArgs.remove(i + 1);
-                    parsedArgs.remove(i);
-                    i--; 
+                    parsedArgs.remove(i + 1); parsedArgs.remove(i); i--; 
                 }
             } else if (arg.equals("2>")) {
                 if (i + 1 < parsedArgs.size()) {
                     stderrFile = parsedArgs.get(i + 1);
                     isAppendStderr = false;
-                    parsedArgs.remove(i + 1);
-                    parsedArgs.remove(i);
-                    i--; 
+                    parsedArgs.remove(i + 1); parsedArgs.remove(i); i--; 
                 }
             }
         }
@@ -317,7 +335,15 @@ public class Main {
                     }
                     
                     Process process = pb.start();
-                    process.waitFor();
+                    
+                    if (isBackground) {
+                        long pid = process.pid();
+                        int jobId = nextJobId++;
+                        System.out.printf("[%d] %d\n", jobId, pid);
+                        activeJobs.add(new Job(jobId, pid, commandStringToRun, process));
+                    } else {
+                        process.waitFor();
+                    }
                 } catch (Exception e) {
                     writeError(cmd + ": command not found", stderrFile, isAppendStderr);
                 }
@@ -327,15 +353,27 @@ public class Main {
         }
     }
 
+    private static boolean isEndingAmperSandQuoted(String input) {
+        boolean inSingleQuotes = false;
+        boolean inDoubleQuotes = false;
+        int ampIndex = input.lastIndexOf('&');
+        if (ampIndex == -1) return false;
+
+        for (int i = 0; i < ampIndex; i++) {
+            char c = input.charAt(i);
+            if (c == '\'' && !inDoubleQuotes) inSingleQuotes = !inSingleQuotes;
+            else if (c == '"' && !inSingleQuotes) inDoubleQuotes = !inDoubleQuotes;
+            else if (c == '\\' && !inSingleQuotes && !inDoubleQuotes) i++;
+        }
+        return inSingleQuotes || inDoubleQuotes;
+    }
+
     private static void writeOutput(String output, String redirectFile, boolean append) {
         if (redirectFile != null) {
             try {
                 File f = new File(redirectFile);
-                if (append) {
-                    Files.writeString(f.toPath(), output + "\n", StandardOpenOption.APPEND);
-                } else {
-                    Files.writeString(f.toPath(), output + "\n");
-                }
+                if (append) Files.writeString(f.toPath(), output + "\n", StandardOpenOption.APPEND);
+                else Files.writeString(f.toPath(), output + "\n");
             } catch (Exception e) {
                 System.out.println("Error writing to file");
             }
@@ -348,11 +386,8 @@ public class Main {
         if (redirectFile != null) {
             try {
                 File f = new File(redirectFile);
-                if (append) {
-                    Files.writeString(f.toPath(), errorMsg + "\n", StandardOpenOption.APPEND);
-                } else {
-                    Files.writeString(f.toPath(), errorMsg + "\n");
-                }
+                if (append) Files.writeString(f.toPath(), errorMsg + "\n", StandardOpenOption.APPEND);
+                else Files.writeString(f.toPath(), errorMsg + "\n");
             } catch (Exception e) {
                 System.out.println("Error writing to file");
             }
