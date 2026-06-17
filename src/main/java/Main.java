@@ -200,9 +200,31 @@ public class Main {
         } else if (cmd.equals("exit")) {
             System.exit(0);
         } else if (cmd.equals("jobs")) {
-            List<Job> retaining = new ArrayList<>();
+            // Find running jobs to correctly compute the history markers (+, -, space)
+            List<Job> runningJobs = new ArrayList<>();
             for (Job job : activeJobs) {
-                ps.printf("[%d]+ %s\t%s &\n", job.jobId, job.status, job.commandString);
+                if (job.status.equals("Running")) {
+                    runningJobs.add(job);
+                }
+            }
+
+            int runningCount = runningJobs.size();
+            List<Job> retaining = new ArrayList<>();
+
+            for (Job job : activeJobs) {
+                char marker = ' ';
+                if (job.status.equals("Running")) {
+                    int runningIdx = runningJobs.indexOf(job);
+                    if (runningIdx == runningCount - 1) {
+                        marker = '+'; // Most recently started active job
+                    } else if (runningIdx == runningCount - 2) {
+                        marker = '-'; // Second most recently started active job
+                    }
+                }
+
+                // Strictly matches format requirements: [id]<marker> status command &
+                ps.printf("[%d]%c %s\t%s &\n", job.jobId, marker, job.status, job.commandString);
+                
                 if (job.status.equals("Running")) {
                     retaining.add(job);
                 }
@@ -243,7 +265,6 @@ public class Main {
         String commandStringToRun = input.trim();
         boolean isBackground = false;
 
-        // Check for unquoted trailing '&' safely at the raw input level
         if (commandStringToRun.endsWith("&") && !isEndingAmperSandQuoted(commandStringToRun)) {
             isBackground = true;
             commandStringToRun = commandStringToRun.substring(0, commandStringToRun.length() - 1).trim();
@@ -252,7 +273,6 @@ public class Main {
         List<String> parsedArgs = parseInput(commandStringToRun);
         if (parsedArgs.isEmpty()) return;
 
-        // Reconstruct precise clean command string for jobs table storage
         String cleanCommandString = String.join(" ", parsedArgs);
         
         String stdoutFile = null;
