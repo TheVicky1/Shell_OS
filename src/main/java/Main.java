@@ -61,40 +61,41 @@ public class Main {
             else if (command.equals("pwd")) {
                 System.out.println(System.getProperty("user.dir"));
             }
-            // Handle 'cd' (Added to fix your current test failure!)
+            // Handle 'cd'
             else if (command.equals("cd")) {
                 String targetDir = parsedArgs.size() > 1 ? parsedArgs.get(1) : System.getenv("HOME");
                 
-                // Handle '~' shortcut for home directory
                 if (targetDir.equals("~")) {
                     targetDir = System.getenv("HOME");
                 }
 
                 File dir = new File(targetDir);
-                // If it's a relative path, resolve it against the current directory
                 if (!dir.isAbsolute()) {
                     dir = new File(System.getProperty("user.dir"), targetDir);
                 }
 
                 if (dir.exists() && dir.isDirectory()) {
-                    // Update the working directory system property
                     System.setProperty("user.dir", dir.getCanonicalPath());
                 } else {
                     System.out.println("cd: " + targetDir + ": No such file or directory");
                 }
             }
-            // Handle external programs (like cat)
+            // Handle external programs
             else {
                 String commandPath = getPath(command);
                 if (commandPath != null) {
                     try {
                         List<String> runArgs = new ArrayList<>();
-                        runArgs.add(commandPath);
+                        // FIX: Pass the original command name as Arg #0, not the absolute path
+                        runArgs.add(command); 
                         for (int i = 1; i < parsedArgs.size(); i++) {
                             runArgs.add(parsedArgs.get(i));
                         }
                         
                         ProcessBuilder pb = new ProcessBuilder(runArgs);
+                        // Ensure ProcessBuilder uses the resolved absolute path to find the executable
+                        pb.command().set(0, commandPath);
+                        
                         pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
                         pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                         pb.redirectError(ProcessBuilder.Redirect.INHERIT);
