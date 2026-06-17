@@ -49,85 +49,95 @@ public class Main {
         return false;
     }
 
-    private static void handleMultiPipeline(String input) throws Exception {
-        List<String> rawCommands = splitByUnquotedPipe(input);
-        String currentInputData = ""; 
+    private static void handlePipeline(String input) throws Exception {
 
-        for (int i = 0; i < rawCommands.size(); i++) {
-            String rawCmd = rawCommands.get(i).trim();
-            List<String> parsedArgs = parseInput(rawCmd);
-            if (parsedArgs.isEmpty()) continue;
+    List<String> commands = new ArrayList<>();
 
-            String cmd = parsedArgs.get(0);
-            boolean isLast = (i == rawCommands.size() - 1);
+    StringBuilder current = new StringBuilder();
 
-            if (isBuiltin(cmd)) {
-                currentInputData = executeBuiltinToBuffer(parsedArgs, currentInputData);
-                if (isLast) {
-                    System.out.print(currentInputData);
-                }
-            } else {
-                String path = getPath(cmd);
-                if (path == null) {
-                    System.err.println(cmd + ": command not found");
-                    return;
-                }
+    boolean inSingleQuotes = false;
+    boolean inDoubleQuotes = false;
 
-                ProcessBuilder pb = new ProcessBuilder(parsedArgs);
-                pb.directory(new File(System.getProperty("user.dir")));
-                
-                if (i == 0) {
-                    pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
-                } else {
-                    pb.redirectInput(ProcessBuilder.Redirect.PIPE);
-                }
+    for (int i = 0; i < input.length(); i++) {
+        char c = input.charAt(i);
 
-                if (isLast) {
-                    pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
-                } else {
-                    pb.redirectOutput(ProcessBuilder.Redirect.PIPE);
-                }
-                pb.redirectError(ProcessBuilder.Redirect.INHERIT);
-
-                Process process = pb.start();
-
-                // FIX: Use separate threads to pass input and capture output simultaneously to prevent OS buffer deadlocks
-                final String finalInputData = currentInputData;
-                final int index = i;
-                Thread inputThread = new Thread(() -> {
-                    if (index > 0) {
-                        try (OutputStream os = process.getOutputStream()) {
-                            os.write(finalInputData.getBytes());
-                            os.flush();
-                        } catch (Exception e) {}
-                    }
-                });
-                inputThread.start();
-
-                ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                Thread outputThread = new Thread(() -> {
-                    if (!isLast) {
-                        try (InputStream is = process.getInputStream()) {
-                            byte[] buffer = new byte[4096];
-                            int bytesRead;
-                            while ((bytesRead = is.read(buffer)) != -1) {
-                                baos.write(buffer, 0, bytesRead);
-                            }
-                        } catch (Exception e) {}
-                    }
-                });
-                outputThread.start();
-
-                process.waitFor();
-                inputThread.join();
-                outputThread.join();
-
-                if (!isLast) {
-                    currentInputData = baos.toString();
-                }
+        if (c == '\'' && !inDoubleQuotes) {
+            inSingleQuotes = !inSingleQuotes;
+        } else if (c == '"' && !inSingleQuotes) {
+            inDoubleQuotes = !inDoubleQuotes;
+        } else if (c == '\\' && !inSingleQuotes && !inDoubleQuotes) {
+            current.append(c);
+            if (i + 1 < input.length()) {
+                current.append(input.charAt(++i));
             }
+        } else if (c == '|' && !inSingleQuotes && !inDoubleQuotes) {
+            commands.add(current.toString().trim());
+            current.setLength(0);
+        } else {
+            current.append(c);
         }
     }
+
+    commands.add(current.toString().trim());
+
+    String inputData = "";
+
+    for (int idx = 0; idx < commands.size(); idx++) {
+
+        List<String> args = parseInput(commands.get(idx));
+
+        if (args.isEmpty()) {
+            return;
+        }
+
+        String cmd = args.get(0);
+
+        if (isBuiltin(cmd)) {
+
+            inputData = executeBuiltinToBuffer(args, inputData);
+
+        } else {
+
+            String path = getPath(cmd);
+
+            if (path == null) {
+                System.err.println(cmd + ": command not found");
+                return;
+            }
+
+            ProcessBuilder pb = new ProcessBuilder(args);
+            pb.directory(new File(System.getProperty("user.dir")));
+            pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+
+            Process process = pb.start();
+
+            if (!inputData.isEmpty()) {
+                try (OutputStream os = process.getOutputStream()) {
+                    os.write(inputData.getBytes());
+                }
+            } else {
+                process.getOutputStream().close();
+            }
+
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+
+            try (InputStream is = process.getInputStream()) {
+
+                byte[] buffer = new byte[4096];
+                int n;
+
+                while ((n = is.read(buffer)) != -1) {
+                    baos.write(buffer, 0, n);
+                }
+            }
+
+            process.waitFor();
+
+            inputData = baos.toString();
+        }
+    }
+
+    System.out.print(inputData);
 
     private static List<String> splitByUnquotedPipe(String input) {
         List<String> parts = new ArrayList<>();
